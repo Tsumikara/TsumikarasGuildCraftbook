@@ -22,3 +22,7 @@ Der Abgleich berücksichtigt andere Gildenmitglieder mit datiertem Rezeptstand f
 - Händler und Trainerdaten stammen von [Efficient Games](https://efficient.games) unter [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Aus den [Beobachtungen](https://github.com/JIVESCORP/eg-link-output-wowf/tree/main/data/wowf/1.60.1.71139) wurden bestätigte Traineranforderungen und per eindeutigem Rezeptnamen zugeordnete Händler extrahiert.
 - Ergänzend enthält `SourceHints.lua` Forever-Händlerbeobachtungen, automatische Lernmethoden und historische Bezugsquellen aus [LibProfessionDB 1.10.1](https://www.curseforge.com/wow/addons/libprofessiondb/files/9653856) (MIT). Historische Quellen sind ausdrücklich als für Forever unbestätigt gekennzeichnet. Fehlt eine Quelle, steht beim Rezept „Bezugsquelle für Forever noch nicht erfasst“.
 - Kräuterkunde und Kürschnerei beziehen ihre Rezeptliste beim Öffnen aus dem Forever-Client.
+
+## Urheberrecht
+
+© 2026 Tsumikara. Alle Rechte am eigenen Code von Handwerksbuch Forever vorbehalten. Für eingebundene Drittbestandteile gelten die jeweils angegebenen Lizenzen.
