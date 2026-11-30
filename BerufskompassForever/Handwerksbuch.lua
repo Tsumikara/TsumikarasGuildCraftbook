@@ -1754,10 +1754,8 @@ addon.OnLanguageChanged(function()
     end
 end)
 
-SLASH_BERUFSKOMPASSFOREVER1 = "/tgc"
-SLASH_BERUFSKOMPASSFOREVER2 = "/bkf"
-SLASH_BERUFSKOMPASSFOREVER3 = "/berufskompassforever"
+SLASH_TSUMIKARASGUILDCRAFTBOOK1 = "/tgc"
 function BerufskompassForever_Toggle()
     window:SetShown(not window:IsShown())
 end
-SlashCmdList.BERUFSKOMPASSFOREVER = BerufskompassForever_Toggle
+SlashCmdList.TSUMIKARASGUILDCRAFTBOOK = BerufskompassForever_Toggle
