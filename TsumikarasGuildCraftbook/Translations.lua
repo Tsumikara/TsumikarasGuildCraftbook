@@ -162,6 +162,7 @@ addon.translations = {
         ["Taschen: %d · Bank: %s"] = "Bags: %d · Bank: %s",
         ["Gegenstand #%d"] = "Item #%d",
         ["Handwerks-Cooldowns"] = "Crafting cooldowns",
+        ["Entzaubern"] = "Disenchant",
         ["Bereit"] = "Ready",
         ["Bereit am %s"] = "Ready on %s",
         ["Noch kein Handwerks-Cooldown erfasst. Öffne einen gelernten Beruf im Berufskompass."] = "No crafting cooldowns recorded yet. Open a learned profession in Berufskompass.",

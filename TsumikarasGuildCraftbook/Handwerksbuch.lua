@@ -507,6 +507,53 @@ local craftTab = button("Herstellen & Leveln", 170, 21, -132, function() switchM
 local missingTab = button("Fehlende Rezepte", 158, 194, -132, function() switchMode("missing") end)
 local guildTab = button("Gilde", 88, 355, -132, function() switchMode("guild") end)
 button("Cooldowns", 122, 446, -132, addon.cooldowns.ToggleWindow)
+local disenchant = button("Entzaubern", 140, 580, -132)
+disenchant:Hide()
+do
+    -- Keep the protected action independent of the movable add-on window.
+    local action = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate,SecureHandlerStateTemplate")
+    action:SetFrameStrata(window:GetFrameStrata())
+    action:SetFrameLevel(disenchant:GetFrameLevel() + 1)
+    action:EnableMouse(true)
+    action:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
+    action:SetAttribute("type", "spell")
+    action:SetAttribute("spell", 13262)
+    action:SetAttribute("_onstate-combat", [[
+        if newstate == "combat" then self:Hide() end
+    ]])
+    action:Hide()
+    RegisterStateDriver(action, "combat", "[combat] combat; peace")
+    action:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetSpellByID(13262)
+        GameTooltip:Show()
+    end)
+    action:SetScript("OnLeave", function(self)
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
+    local lastLeft, lastBottom, lastWidth, lastHeight
+    local function syncAction()
+        if InCombatLockdown() then return end
+        if not disenchant:IsVisible() then
+            action:Hide()
+            return
+        end
+        local left, bottom, width, height = disenchant:GetRect()
+        if not left then return end
+        local scale = disenchant:GetEffectiveScale() / UIParent:GetEffectiveScale()
+        left, bottom, width, height = left * scale, bottom * scale, width * scale, height * scale
+        if left ~= lastLeft or bottom ~= lastBottom or width ~= lastWidth or height ~= lastHeight then
+            action:ClearAllPoints()
+            action:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom)
+            action:SetSize(width, height)
+            lastLeft, lastBottom, lastWidth, lastHeight = left, bottom, width, height
+        end
+        if not action:IsShown() then action:Show() end
+    end
+    disenchant:SetScript("OnUpdate", syncAction)
+    disenchant:SetScript("OnShow", syncAction)
+    disenchant:SetScript("OnHide", syncAction)
+end
 for index = 1, VISIBLE_ROWS do
     local row = CreateFrame("Button", nil, window)
     row:SetSize(357, ROW_HEIGHT)
@@ -1094,6 +1141,8 @@ render = function()
     craftTab:SetText(catalogView and T("Rezeptkatalog") or T("Herstellen & Leveln"))
     missingTab:SetEnabled(mode ~= "missing" and not catalogView)
     guildTab:SetEnabled(mode ~= "guild")
+    disenchant:SetShown(mode ~= "guild" and requestedProfession == 333 and not not learnedProfessions[333])
+    disenchant:SetEnabled(not InCombatLockdown())
     for _, control in ipairs(professionButtons) do
         local active = control.professionID and control.professionID == requestedProfession
         theme.PaintButton(control, active, contrast)
@@ -1523,8 +1572,15 @@ professionEvents:RegisterEvent("TRADE_SKILL_LIST_UPDATE")
 professionEvents:RegisterEvent("TRADE_SKILL_DATA_SOURCE_CHANGED")
 professionEvents:RegisterEvent("SKILL_LINES_CHANGED")
 professionEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
+professionEvents:RegisterEvent("PLAYER_REGEN_DISABLED")
 professionEvents:RegisterEvent("BAG_UPDATE_DELAYED")
 professionEvents:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_REGEN_DISABLED" then
+        disenchant:Disable()
+        return
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        disenchant:Enable()
+    end
     if event == "BAG_UPDATE_DELAYED" then
         if window:IsShown() and mode == "craft" and loadedProfession and not cachedView and not catalogView then
             render()
