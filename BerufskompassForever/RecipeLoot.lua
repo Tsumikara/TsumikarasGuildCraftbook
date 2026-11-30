@@ -1,0 +1,406 @@
+local _, addon = ...
+local T = addon.Translate
+local theme = addon.theme
+local container = C_Container
+local recipeItems = addon.recipeItems
+local recipeItemClass = Enum.ItemClass and Enum.ItemClass.Recipe or 9
+local bankOpen, bankScanQueued = false, false
+local recipesBySpell
+local lootSources = {}
+local lootClosed = false
+local sourceRefreshQueued = false
+local findsBySpell
+local pendingItemData = {}
+
+local function isRecipeItem(id)
+    if recipeItems[id] then return true end
+    local _, _, _, _, _, classID = C_Item.GetItemInfoInstant(id)
+    return not (issecretvalue and issecretvalue(classID)) and classID == recipeItemClass
+end
+
+local function resolveRecipe(id)
+    if recipeItems[id] then return recipeItems[id] end
+    if not isRecipeItem(id) or not C_Item.GetItemSpell then return nil end
+    local _, spellID = C_Item.GetItemSpell(id)
+    if not spellID or (issecretvalue and issecretvalue(spellID)) then return nil end
+    if not recipesBySpell then
+        recipesBySpell = {}
+        for profession, recipes in pairs(addon.recipes) do
+            for recipe in pairs(recipes) do
+                recipesBySpell[recipe] = recipesBySpell[recipe] == nil and profession or false
+            end
+        end
+    end
+    local profession = recipesBySpell[spellID]
+    if profession then return { profession, spellID } end
+end
+
+local function cleanSourceName(name)
+    if type(name) == "string" and #name <= 120 and not name:find("[|;%c]") then return name end
+    return ""
+end
+
+local function indexFinds()
+    if findsBySpell then return end
+    findsBySpell = {}
+    for id, entry in pairs(addon.GetAccountSettings().recipeFinds or {}) do
+        if entry.spell then
+            findsBySpell[entry.spell] = findsBySpell[entry.spell] or {}
+            findsBySpell[entry.spell][id] = entry
+        end
+    end
+end
+
+local function recordFind(id, recipe, npc, name)
+    indexFinds()
+    local settings = addon.GetAccountSettings()
+    settings.recipeFinds = settings.recipeFinds or {}
+    local entry = settings.recipeFinds[id]
+    if not entry then
+        entry = { sources = {} }
+        settings.recipeFinds[id] = entry
+    end
+    local changed = recipe and entry.spell ~= recipe[2]
+    if changed then
+        if entry.spell then findsBySpell[entry.spell][id] = nil end
+        entry.spell = recipe[2]
+        findsBySpell[entry.spell] = findsBySpell[entry.spell] or {}
+        findsBySpell[entry.spell][id] = entry
+    end
+    if npc and (entry.sources[npc] == nil or (entry.sources[npc] == "" and name ~= "")) then
+        entry.sources[npc] = name
+        changed = true
+    end
+    if changed and not sourceRefreshQueued then
+        sourceRefreshQueued = true
+        C_Timer.After(0, function()
+            sourceRefreshQueued = false
+            if addon.OnRecipeFindsChanged then addon.OnRecipeFindsChanged() end
+        end)
+    end
+    return changed
+end
+
+function addon.GetObservedRecipeSource(spell)
+    indexFinds()
+    local entries = findsBySpell[spell]
+    if not entries or not next(entries) then return end
+    local names, seen = {}, {}
+    for _, entry in pairs(entries) do
+        for npc, name in pairs(entry.sources) do
+            if not seen[npc] or seen[npc] == "" then seen[npc] = name end
+        end
+    end
+    for npc, name in pairs(seen) do
+        names[#names + 1] = name ~= "" and name or ("NPC #%d"):format(npc)
+    end
+    table.sort(names)
+    if #names > 0 then return T("In Forever beobachtet · Beute von %s"):format(table.concat(names, ", ")), true end
+    return T("In Forever gefunden · Quelle unbekannt")
+end
+
+function addon.ReceiveRecipeFind(payload)
+    local id, profession, spell, npc, name = payload:match("^(%d+):(%d+):(%d+):(%d+):(.*)$")
+    id, profession, spell, npc = tonumber(id), tonumber(profession), tonumber(spell), tonumber(npc)
+    if not id or id < 1 or id > 2147483647 or npc > 2147483647 or #payload > 220 then return end
+    local recipes = addon.recipes[profession]
+    if not recipes or not recipes[spell] then return end
+    local known = recipeItems[id]
+    if known and (known[1] ~= profession or known[2] ~= spell) then return end
+    local settings = addon.GetAccountSettings()
+    local entry = settings.recipeFinds and settings.recipeFinds[id]
+    if entry and entry.spell and entry.spell ~= spell then return end
+    recordFind(id, { profession, spell }, npc > 0 and npc or nil, cleanSourceName(name))
+end
+
+local function observeItem(id, recipe, npc, name)
+    if not recipe and not isRecipeItem(id) then return end
+    name = cleanSourceName(name)
+    if recordFind(id, recipe, npc, name) and recipe then
+        local wire = ("%d:%d:%d:"):format(id, recipe[1], recipe[2])
+        local sources = addon.GetAccountSettings().recipeFinds[id].sources
+        if npc or not next(sources) then
+            addon.guild.ShareRecipeFind(wire .. (npc or 0) .. ":" .. name)
+        else
+            for sourceID, sourceLabel in pairs(sources) do
+                addon.guild.ShareRecipeFind(wire .. sourceID .. ":" .. sourceLabel)
+            end
+        end
+    end
+    if not recipe and not pendingItemData[id] and C_Item.RequestLoadItemDataByID
+        and C_Item.IsItemDataCachedByID and not C_Item.IsItemDataCachedByID(id) then
+        pendingItemData[id] = true
+        C_Item.RequestLoadItemDataByID(id)
+    end
+end
+
+local function sourceName(guid)
+    for _, unit in ipairs({ "target", "mouseover", "focus", "softinteract", "softenemy" }) do
+        local unitGUID = UnitGUID(unit)
+        if not (issecretvalue and issecretvalue(unitGUID)) and unitGUID == guid then
+            local name, surname = UnitName(unit)
+            if not (issecretvalue and (issecretvalue(name) or issecretvalue(surname))) and name then
+                return surname and surname ~= "" and (name .. " " .. surname) or name
+            end
+        end
+    end
+end
+
+local function captureLootSources()
+    if not (GetLootSourceInfo and GetLootSlotLink and GetNumLootItems) then return end
+    if lootClosed then lootSources, lootClosed = {}, false end
+    for slot = 1, GetNumLootItems() do
+        local link = GetLootSlotLink(slot)
+        local id = type(link) == "string" and not (issecretvalue and issecretvalue(link))
+            and tonumber(link:match("|Hitem:(%d+)"))
+        local sources = id and { GetLootSourceInfo(slot) }
+        if sources and #sources > 0 then
+            local guid = sources[1]
+            local npc = #sources == 2 and type(guid) == "string" and not (issecretvalue and issecretvalue(guid))
+                and tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
+            local previous = lootSources[id]
+            if not npc or npc == 0 or previous == false or (previous and previous.guid ~= guid) then
+                lootSources[id] = false
+            else
+                lootSources[id] = { guid = guid, npc = npc, name = sourceName(guid) or (previous and previous.name) }
+            end
+        end
+    end
+end
+
+local function scanContainers(bags)
+    local items = {}
+    for _, bag in ipairs(bags) do
+        local slots = container.GetContainerNumSlots(bag)
+        for slot = 1, slots or 0 do
+            local info = container.GetContainerItemInfo(bag, slot)
+            if info and not (issecretvalue and (issecretvalue(info.itemID) or issecretvalue(info.stackCount)))
+                and info.itemID and isRecipeItem(info.itemID) then
+                items[info.itemID] = (items[info.itemID] or 0) + (info.stackCount or 1)
+            end
+        end
+    end
+    return items
+end
+
+local function scanBank()
+    if not bankOpen or not C_Bank or not C_Bank.CanViewBank(Enum.BankType.Character) then return end
+    local tabs = C_Bank.FetchPurchasedBankTabIDs(Enum.BankType.Character)
+    if not tabs or #tabs == 0 or #tabs ~= C_Bank.FetchNumPurchasedBankTabs(Enum.BankType.Character) then return end
+    for _, bag in ipairs(tabs) do
+        if (container.GetContainerNumSlots(bag) or 0) == 0 then return end
+    end
+    addon.GetSettings().recipeBank = { items = scanContainers(tabs), updated = time() }
+end
+
+local function queueBankScan()
+    if not bankOpen or bankScanQueued then return end
+    bankScanQueued = true
+    C_Timer.After(0, function()
+        bankScanQueued = false
+        scanBank()
+    end)
+end
+
+local function dateLabel(stamp)
+    return date("%d.%m.%Y %H:%M", stamp)
+end
+
+local function candidateNames(candidates)
+    local names = {}
+    for _, candidate in ipairs(candidates) do names[#names + 1] = candidate.name end
+    return table.concat(names, ", ")
+end
+
+local function lootPattern(template)
+    if type(template) ~= "string" or template == "" then return nil end
+    local pattern, itemFields = template:gsub("%%[%d]*%$?s", "\001")
+    if itemFields ~= 1 then return nil end
+    pattern = pattern:gsub("%%[%d]*%$?d", "\002")
+    pattern = pattern:gsub("([^%w\001\002])", "%%%1")
+    return "^" .. pattern:gsub("\001", ".+"):gsub("\002", "%%d+") .. "$"
+end
+
+local selfLoot = lootPattern(LOOT_ITEM_SELF)
+local selfLootMultiple = lootPattern(LOOT_ITEM_SELF_MULTIPLE)
+
+local function showLootNeed(message)
+    if type(message) ~= "string" or (issecretvalue and issecretvalue(message)) then return end
+    if not ((selfLoot and message:match(selfLoot)) or (selfLootMultiple and message:match(selfLootMultiple))) then return end
+    local link, id = message:match("(|c%x%x%x%x%x%x%x%x|Hitem:(%d+)[^|]*|h.-|h|r)")
+    if not link then link, id = message:match("(|Hitem:(%d+)[^|]*|h.-|h)") end
+    id = tonumber(id)
+    if not id then return end
+    local recipe = resolveRecipe(id)
+    local source = lootSources[id]
+    lootSources[id] = nil
+    observeItem(id, recipe, source and source.npc, source and source.name)
+    if not recipe then return end
+    local candidates = addon.guild.GetRecipeNeeds(recipe[1], recipe[2])
+    if #candidates > 0 then
+        DEFAULT_CHAT_FRAME:AddMessage(T("Berufskompass") .. ": "
+            .. (T("%s fehlt laut zuletzt geteiltem Stand bei %s.")):format(link, candidateNames(candidates)), 1, 0.82, 0.32)
+    end
+end
+
+local report, results, resultBody, bankStatus
+local resultRows = {}
+local function createReport()
+    report = CreateFrame("Frame", "BerufskompassForeverRecipeStock", UIParent, "BackdropTemplate")
+    report:SetSize(470, 310)
+    report:SetPoint("CENTER")
+    report:SetFrameStrata("FULLSCREEN_DIALOG")
+    report:SetToplevel(true)
+    report:SetClampedToScreen(true)
+    report:SetMovable(true)
+    report:EnableMouse(true)
+    report:RegisterForDrag("LeftButton")
+    report:SetScript("OnDragStart", report.StartMoving)
+    report:SetScript("OnDragStop", report.StopMovingOrSizing)
+    local header = theme.ApplyWindow(report)
+    tinsert(UISpecialFrames, report:GetName())
+    local close = CreateFrame("Button", nil, report, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -4, -4)
+    theme.AddTitle(header, "Rezeptvorlagen in Taschen und Bank")
+    bankStatus = report:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    bankStatus:SetPoint("TOPLEFT", 16, -48)
+    bankStatus:SetPoint("RIGHT", report, "RIGHT", -16, 0)
+    bankStatus:SetJustifyH("LEFT")
+    results = CreateFrame("ScrollFrame", nil, report, "UIPanelScrollFrameTemplate")
+    results:SetPoint("TOPLEFT", 16, -85)
+    results:SetPoint("BOTTOMRIGHT", -37, 48)
+    resultBody = CreateFrame("Frame", nil, results)
+    resultBody:SetSize(417, 1)
+    results:SetScrollChild(resultBody)
+    local refresh = theme.CreateButton(report, "Erneut prüfen", addon.ShowRecipeStock)
+    refresh:SetSize(145, 25)
+    refresh:SetPoint("BOTTOMRIGHT", -14, 12)
+    report:HookScript("OnShow", function()
+        theme.PaintButton(refresh, false, addon.GetSettings().highContrast)
+    end)
+end
+
+local function showRows(rows)
+    if #rows == 0 then rows[1] = { line = T("Keine Rezeptvorlagen gefunden.") } end
+    local height = 0
+    for index, entry in ipairs(rows) do
+        local row = resultRows[index]
+        if not row then
+            row = CreateFrame("Button", nil, resultBody)
+            row:SetWidth(417)
+            row.text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+            row.text:SetPoint("TOPLEFT")
+            row.text:SetWidth(411)
+            row.text:SetJustifyH("LEFT")
+            row.text:SetJustifyV("TOP")
+            row.text:SetWordWrap(true)
+            row:SetScript("OnEnter", function(self)
+                if not self.itemLink then return end
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:SetHyperlink(self.itemLink)
+                GameTooltip:Show()
+            end)
+            row:SetScript("OnLeave", function(self)
+                if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+            end)
+            resultRows[index] = row
+        end
+        row.itemLink = entry.itemLink
+        row.text:SetText(entry.line)
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 0, -height)
+        local rowHeight = math.max(17, row.text:GetStringHeight()) + 9
+        row:SetHeight(rowHeight)
+        height = height + rowHeight
+        row:Show()
+    end
+    for index = #rows + 1, #resultRows do resultRows[index]:Hide() end
+    resultBody:SetHeight(math.max(1, height))
+    results:UpdateScrollChildRect()
+    results:SetVerticalScroll(0)
+end
+
+function addon.ShowRecipeStock()
+    if not report then createReport() end
+    if bankOpen then scanBank() end
+    local bags = {}
+    for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4 do bags[#bags + 1] = bag end
+    local carried = scanContainers(bags)
+    local bank = addon.GetSettings().recipeBank
+    local stored = bank and bank.items or {}
+    local all = {}
+    for id in pairs(carried) do all[id] = true end
+    for id in pairs(stored) do all[id] = true end
+    local bankLabel = bank and (T("Bank zuletzt erfasst am %s")):format(dateLabel(bank.updated))
+        or T("Bank noch nicht erfasst. Öffne deine Bank für den ersten Abgleich.")
+    bankStatus:SetText(T("Taschen aktuell") .. " · " .. bankLabel)
+    local rows = {}
+    local members = addon.guild.GetMembers()
+    for id in pairs(all) do
+        local recipe = resolveRecipe(id)
+        observeItem(id, recipe)
+        local name, link = C_Item.GetItemInfo(id)
+        name = name or (recipe and C_Spell.GetSpellName(recipe[2])) or ("Gegenstand #%d"):format(id)
+        local candidates, checked = {}, 0
+        local status = T("Vorlage erkannt. Zuordnung zum Rezept fehlt.")
+        if recipe then
+            candidates, checked = addon.guild.GetRecipeNeeds(recipe[1], recipe[2], members)
+            status = checked > 0 and T("Unter den geprüften Mitgliedern ist kein Bedarf bekannt.")
+                or T("Kein geteilter Rezeptstand eines anderen Gildenmitglieds für diesen Beruf.")
+        end
+        if #candidates > 0 then
+            local names = {}
+            for _, candidate in ipairs(candidates) do
+                names[#names + 1] = ("%s (%s)"):format(candidate.name, dateLabel(candidate.updated))
+            end
+            status = (T("Fehlt laut geteiltem Stand bei %s.")):format(table.concat(names, ", "))
+        end
+        rows[#rows + 1] = { name = name, itemLink = link or ("item:%d"):format(id), line = ("%s · %s\n%s"):format(link or name,
+            (T("Taschen: %d · Bank: %s")):format(carried[id] or 0, bank and tostring(stored[id] or 0) or "?"), status),
+            needs = #candidates > 0 }
+    end
+    table.sort(rows, function(a, b)
+        if a.needs ~= b.needs then return a.needs end
+        if a.name == b.name then return a.line < b.line end
+        return a.name < b.name
+    end)
+    report:Show()
+    showRows(rows)
+    report:Raise()
+end
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("CHAT_MSG_LOOT")
+events:RegisterEvent("LOOT_READY")
+events:RegisterEvent("LOOT_OPENED")
+events:RegisterEvent("LOOT_CLOSED")
+events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+events:RegisterEvent("BANKFRAME_OPENED")
+events:RegisterEvent("BANKFRAME_CLOSED")
+events:RegisterEvent("BAG_UPDATE_DELAYED")
+events:SetScript("OnEvent", function(_, event, message, success)
+    if event == "CHAT_MSG_LOOT" then
+        showLootNeed(message)
+    elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
+        captureLootSources()
+    elseif event == "LOOT_CLOSED" then
+        lootClosed = true
+        local closed = lootSources
+        C_Timer.After(0, function()
+            if lootSources == closed then lootSources = {} end
+        end)
+    elseif event == "GET_ITEM_INFO_RECEIVED" then
+        local id = message
+        if (issecretvalue and issecretvalue(id)) or not pendingItemData[id] then return end
+        pendingItemData[id] = nil
+        local recipe = success and resolveRecipe(id)
+        if recipe then observeItem(id, recipe) end
+    elseif event == "BANKFRAME_OPENED" then
+        bankOpen = true
+        queueBankScan()
+    elseif event == "BANKFRAME_CLOSED" then
+        bankOpen = false
+    else
+        queueBankScan()
+    end
+end)

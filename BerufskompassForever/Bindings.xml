@@ -1,0 +1,5 @@
+<Bindings>
+    <Binding name="BERUFSKOMPASSFOREVER_TOGGLE" header="BERUFSKOMPASSFOREVER" category="BINDING_HEADER_BERUFSKOMPASSFOREVER">
+        BerufskompassForever_Toggle();
+    </Binding>
+</Bindings>
