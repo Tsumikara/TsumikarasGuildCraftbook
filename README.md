@@ -1,16 +1,16 @@
-# Handwerksbuch Forever
+# Tsumikara’s Guild Craftbook
 
-Eigenständige Ausgabe für World of Warcraft: Forever 1.60.1 (Interface 16001). Handwerksbuch Forever ist die eigenständige Forever-Version des Handwerksbuchs. Rahmen, Verzierungen und Schaltflächen werden direkt im Lua-Code gezeichnet. Schrift und Spielsymbole lädt das Add-on aus dem installierten WoW-Client.
+Eigenständige Ausgabe für World of Warcraft: Forever 1.60.1 (Interface 16001). Rahmen, Verzierungen und Schaltflächen werden direkt im Lua-Code gezeichnet. Schrift und Spielsymbole lädt das Add-on aus dem installierten WoW-Client.
 
 Den Ordner `BerufskompassForever` nach `World of Warcraft\_forever_\Interface\AddOns\` kopieren und WoW neu starten. Das Fenster öffnet sich mit `/bkf`, `/berufskompassforever` oder über das Add-on-Menü. Eine Taste lässt sich in den Add-on-Einstellungen zuweisen. Wenn ein Beruf nur den Katalog zeigt, öffne das entsprechende WoW-Berufsfenster und entferne dort aktive Such- und Rezeptfilter.
 
 Für die Gildenübersicht können Mitglieder ihre Fertigkeitsstufen in den Einstellungen kontoweit freigeben. Jeder Charakter teilt mit seiner eigenen Gilde. Das Anflüstern ist direkt aus der Übersicht möglich.
 
-Seit Version 1.2.0 umfasst diese Freigabe auch die gelernten Rezepte. Öffne jeden Beruf einmal in Handwerksbuch Forever, damit ein aktueller Rezeptstand vorliegt. Wähle im Gildenreiter einen Charakter und klicke auf **Rezepte laden**. Zum Laden brauchen beide Spieler Version 1.2.0 oder neuer und der ausgewählte Charakter muss online sein und seine Freigabe aktiviert haben. Die Berufsauswahl zeigt die Rezeptanzahl je Beruf. Die Suche filtert die aktuelle Auswahl. Mit **Alle Berufe** kannst du die gesamte Rezeptliste des Charakters durchsuchen. Bereits empfangene Listen bleiben mit ihrem Erfassungsdatum für Offline-Mitglieder sichtbar.
+Seit Version 1.2.0 umfasst diese Freigabe auch die gelernten Rezepte. Öffne jeden Beruf einmal in Tsumikara’s Guild Craftbook, damit ein aktueller Rezeptstand vorliegt. Wähle im Gildenreiter einen Charakter und klicke auf **Rezepte laden**. Zum Laden brauchen beide Spieler Version 1.2.0 oder neuer und der ausgewählte Charakter muss online sein und seine Freigabe aktiviert haben. Die Berufsauswahl zeigt die Rezeptanzahl je Beruf. Die Suche filtert die aktuelle Auswahl. Mit **Alle Berufe** kannst du die gesamte Rezeptliste des Charakters durchsuchen. Bereits empfangene Listen bleiben mit ihrem Erfassungsdatum für Offline-Mitglieder sichtbar.
 
 ## Rezeptdaten
 
-Unter **Cooldowns** stehen die erfassten Handwerks-Cooldowns des aktuellen Charakters und ihre Ablaufzeit. Öffne einen gelernten Beruf in Handwerksbuch Forever, um bereits laufende Cooldowns zu erfassen. Beim Ablauf erscheint eine lokale Chatmeldung mit dem Rezeptnamen. Wenn WoW geschlossen ist, erscheint die Meldung beim nächsten Login mit diesem Charakter. Der Ton verwendet die eingebaute Peon-Sprachzeile und lässt sich in den Add-on-Einstellungen anhören oder abschalten.
+Unter **Cooldowns** stehen die erfassten Handwerks-Cooldowns des aktuellen Charakters und ihre Ablaufzeit. Öffne einen gelernten Beruf in Tsumikara’s Guild Craftbook, um bereits laufende Cooldowns zu erfassen. Beim Ablauf erscheint eine lokale Chatmeldung mit dem Rezeptnamen. Wenn WoW geschlossen ist, erscheint die Meldung beim nächsten Login mit diesem Charakter. Der Ton verwendet die eingebaute Peon-Sprachzeile und lässt sich in den Add-on-Einstellungen anhören oder abschalten.
 
 Beim eigenen Loot einer zuordenbaren Vorlage erscheint eine lokale Chatmeldung, wenn sie laut zuletzt geteiltem Stand einem Gildenmitglied fehlt. Im Gildenreiter prüft **Taschen und Bank prüfen** bereits vorhandene Vorlagen und zeigt die jeweiligen Mengen sowie den Gildenbedarf mit Datum des Rezeptstands. Die persönliche Bank wird beim Öffnen erfasst und bei Änderungen aktualisiert. Bei geschlossener Bank zeigt der Abgleich den letzten gespeicherten Stand mit Zeitstempel.
 
@@ -25,4 +25,4 @@ Der Abgleich berücksichtigt andere Gildenmitglieder mit datiertem Rezeptstand f
 
 ## Urheberrecht
 
-© 2026 Tsumikara. Alle Rechte am eigenen Code von Handwerksbuch Forever vorbehalten. Für eingebundene Drittbestandteile gelten die jeweils angegebenen Lizenzen.
+© 2026 Tsumikara. Alle Rechte am eigenen Code von Tsumikara’s Guild Craftbook vorbehalten. Für eingebundene Drittbestandteile gelten die jeweils angegebenen Lizenzen.

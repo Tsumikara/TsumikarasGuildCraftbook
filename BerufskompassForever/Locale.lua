@@ -5,19 +5,7 @@ local names = {
     koKR = "한국어", zhCN = "简体中文", zhTW = "繁體中文",
 }
 local order = { "deDE", "enUS", "esES", "esMX", "frFR", "itIT", "ptBR", "ruRU", "koKR", "zhCN", "zhTW" }
-local displayNames = {
-    deDE = "Handwerksbuch",
-    enUS = "Craftbook",
-    esES = "Libro de artesanía",
-    esMX = "Libro de artesanía",
-    frFR = "Carnet d'artisanat",
-    itIT = "Libro dell'artigianato",
-    ptBR = "Livro de Profissões",
-    ruRU = "Книга ремёсел",
-    koKR = "제작 수첩",
-    zhCN = "制作手册",
-    zhTW = "製作手冊",
-}
+local displayName = "Tsumikara’s Guild Craftbook"
 local callbacks = {}
 
 function addon.GetAccountSettings()
@@ -42,7 +30,7 @@ function addon.Translate(text)
     local locale = addon.GetLanguage()
     local dict = addon.translations[locale]
     local localized = dict and dict[text] or text
-    return (localized:gsub("Berufskompass", displayNames[locale] .. " Forever"))
+    return (localized:gsub("Berufskompass", displayName))
 end
 
 function addon.OnLanguageChanged(callback)
