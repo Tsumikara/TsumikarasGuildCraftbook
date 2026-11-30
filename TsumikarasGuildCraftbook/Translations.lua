@@ -1397,3 +1397,20 @@ for locale, copy in pairs(recipeFindText) do
     addon.translations[locale]["In Forever beobachtet · Beute von %s"] = copy[2]
     addon.translations[locale]["Teilt beobachtete Rezeptquellen mit deiner Gilde."] = copy[3]
 end
+
+local cooldownSoundText = {
+    enUS = {"Play a sound when a crafting cooldown is ready", "Preview sound"},
+    esES = {"Reproducir un sonido cuando esté lista una reutilización de profesión", "Escuchar sonido"},
+    esMX = {"Reproducir un sonido cuando termine un tiempo de reutilización de profesión", "Escuchar sonido"},
+    frFR = {"Jouer un son à la fin d’un temps de recharge de métier", "Écouter le son"},
+    itIT = {"Riproduci un suono al termine di un tempo di recupero di professione", "Ascolta il suono"},
+    ptBR = {"Tocar um som quando a recarga de fabricação terminar", "Ouvir som"},
+    ruRU = {"Воспроизводить звук по окончании восстановления ремесла", "Прослушать звук"},
+    koKR = {"제작 재사용 대기시간이 끝나면 소리 재생", "소리 미리 듣기"},
+    zhCN = {"制造冷却结束时播放声音", "试听声音"},
+    zhTW = {"製作冷卻結束時播放音效", "試聽音效"},
+}
+for locale, copy in pairs(cooldownSoundText) do
+    addon.translations[locale]["Ton bei abgelaufenem Handwerks-Cooldown"] = copy[1]
+    addon.translations[locale]["Ton anhören"] = copy[2]
+end
