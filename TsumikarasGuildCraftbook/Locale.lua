@@ -1,10 +1,6 @@
 local _, addon = ...
-local names = {
-    deDE = "Deutsch", enUS = "English", esES = "Español (España)", esMX = "Español (Latinoamérica)",
-    frFR = "Français", itIT = "Italiano", ptBR = "Português (Brasil)", ruRU = "Русский",
-    koKR = "한국어", zhCN = "简体中文", zhTW = "繁體中文",
-}
-local order = { "deDE", "enUS", "esES", "esMX", "frFR", "itIT", "ptBR", "ruRU", "koKR", "zhCN", "zhTW" }
+local names = { deDE = "Deutsch", enUS = "English" }
+local order = { "deDE", "enUS" }
 local displayName = "Tsumikara’s Guild Craftbook"
 local callbacks = {}
 

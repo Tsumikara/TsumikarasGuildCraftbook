@@ -340,7 +340,7 @@ function addon.ShowRecipeStock()
         local recipe = resolveRecipe(id)
         observeItem(id, recipe)
         local name, link = C_Item.GetItemInfo(id)
-        name = name or (recipe and C_Spell.GetSpellName(recipe[2])) or ("Gegenstand #%d"):format(id)
+        name = name or (recipe and C_Spell.GetSpellName(recipe[2])) or T("Gegenstand #%d"):format(id)
         local candidates, checked = {}, 0
         local status = T("Vorlage erkannt. Zuordnung zum Rezept fehlt.")
         if recipe then
