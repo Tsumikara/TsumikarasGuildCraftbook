@@ -1754,8 +1754,9 @@ addon.OnLanguageChanged(function()
     end
 end)
 
-SLASH_BERUFSKOMPASSFOREVER1 = "/berufskompassforever"
+SLASH_BERUFSKOMPASSFOREVER1 = "/tgc"
 SLASH_BERUFSKOMPASSFOREVER2 = "/bkf"
+SLASH_BERUFSKOMPASSFOREVER3 = "/berufskompassforever"
 function BerufskompassForever_Toggle()
     window:SetShown(not window:IsShown())
 end

@@ -2,7 +2,7 @@
 
 Eigenständige Ausgabe für World of Warcraft: Forever 1.60.1 (Interface 16001). Rahmen, Verzierungen und Schaltflächen werden direkt im Lua-Code gezeichnet. Schrift und Spielsymbole lädt das Add-on aus dem installierten WoW-Client.
 
-Den Ordner `BerufskompassForever` nach `World of Warcraft\_forever_\Interface\AddOns\` kopieren und WoW neu starten. Das Fenster öffnet sich mit `/bkf`, `/berufskompassforever` oder über das Add-on-Menü. Eine Taste lässt sich in den Add-on-Einstellungen zuweisen. Wenn ein Beruf nur den Katalog zeigt, öffne das entsprechende WoW-Berufsfenster und entferne dort aktive Such- und Rezeptfilter.
+Den Ordner `BerufskompassForever` nach `World of Warcraft\_forever_\Interface\AddOns\` kopieren und WoW neu starten. Das Fenster öffnet sich mit `/tgc` oder über das Add-on-Menü. Eine Taste lässt sich in den Add-on-Einstellungen zuweisen. Wenn ein Beruf nur den Katalog zeigt, öffne das entsprechende WoW-Berufsfenster und entferne dort aktive Such- und Rezeptfilter.
 
 Für die Gildenübersicht können Mitglieder ihre Fertigkeitsstufen in den Einstellungen kontoweit freigeben. Jeder Charakter teilt mit seiner eigenen Gilde. Das Anflüstern ist direkt aus der Übersicht möglich.
 
