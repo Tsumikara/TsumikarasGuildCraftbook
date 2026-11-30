@@ -1,0 +1,21 @@
+## Interface: 16001
+## Title: Handwerksbuch Forever
+## Notes: Herstellbare und fehlende Berufsrezepte für World of Warcraft: Forever
+## Version: 1.5.6
+## Category: Professions
+## SavedVariables: BerufskompassForeverAccount
+## SavedVariablesPerCharacter: BerufskompassForeverCharacter
+## AddonCompartmentFunc: BerufskompassForever_Toggle
+
+Translations.lua
+Locale.lua
+Catalog.lua
+Sources.lua
+SourceHints.lua
+RecipeItems.lua
+Guild.lua
+Theme.lua
+RecipeLoot.lua
+Cooldowns.lua
+Handwerksbuch.lua
+Options.lua
