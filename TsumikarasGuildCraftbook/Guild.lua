@@ -378,7 +378,7 @@ end
 
 function guild.GetRecipeNeeds(professionID, recipeID, members)
     local own = ownIdentity()
-    local candidates, checked = {}, 0
+    local candidates, checked, knownBy = {}, 0, {}
     for _, member in ipairs(members or guild.GetMembers()) do
         local snapshot = member.recipes[professionID]
         if member.id ~= own and snapshot and snapshot.updated then
@@ -390,10 +390,14 @@ function guild.GetRecipeNeeds(professionID, recipeID, members)
                     break
                 end
             end
-            if not known then candidates[#candidates + 1] = { name = member.name, updated = snapshot.updated } end
+            if known then
+                knownBy[#knownBy + 1] = member.name
+            else
+                candidates[#candidates + 1] = { name = member.name, updated = snapshot.updated }
+            end
         end
     end
-    return candidates, checked
+    return candidates, checked, knownBy
 end
 
 local events = CreateFrame("Frame")

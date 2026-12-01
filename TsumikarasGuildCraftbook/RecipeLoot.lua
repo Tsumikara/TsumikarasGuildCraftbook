@@ -212,6 +212,36 @@ local function candidateNames(candidates)
     return table.concat(names, ", ")
 end
 
+if TooltipDataProcessor and Enum.TooltipDataType then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
+        if tooltip ~= GameTooltip or tooltip:IsForbidden() or not IsInGuild() then return end
+        local auction = AuctionHouseFrame or AuctionFrame
+        local bank = BankFrame
+        local owner = tooltip:GetOwner()
+        while owner and owner ~= auction and owner ~= bank do owner = owner:GetParent() end
+        if not owner or not owner:IsShown() then return end
+        if not data or (issecretvalue and issecretvalue(data)) then return end
+        local id = data.id
+        if type(id) ~= "number" or (issecretvalue and issecretvalue(id)) or id <= 0 then return end
+        local recipe = resolveRecipe(id)
+        if not recipe then return end
+        local needs, checked, names = addon.guild.GetRecipeNeeds(recipe[1], recipe[2])
+        if checked == 0 then
+            tooltip:AddLine(T("Gilde · Keine geteilte Rezeptliste für diesen Beruf."), 0.8, 0.8, 0.8, true)
+        elseif owner == bank then
+            if #needs > 0 then
+                tooltip:AddLine(T("Gilde · Fehlt laut geteiltem Stand: %s"):format(candidateNames(needs)), 1, 0.85, 0.55, true)
+            else
+                tooltip:AddLine(T("Gilde · Kein Bedarf in den geteilten Rezeptlisten."), 0.8, 0.8, 0.8, true)
+            end
+        elseif #names > 0 then
+            tooltip:AddLine(T("Gilde · Bereits gelernt: %s"):format(table.concat(names, ", ")), 0.65, 1, 0.65, true)
+        else
+            tooltip:AddLine(T("Gilde · In den geteilten Rezeptlisten nicht gelernt."), 0.8, 0.8, 0.8, true)
+        end
+    end)
+end
+
 local function lootPattern(template)
     if type(template) ~= "string" or template == "" then return nil end
     local pattern, itemFields = template:gsub("%%[%d]*%$?s", "\001")
