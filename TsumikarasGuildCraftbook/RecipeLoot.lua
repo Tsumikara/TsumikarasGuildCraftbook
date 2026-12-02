@@ -51,6 +51,15 @@ local function indexFinds()
     end
 end
 
+local function notifyRecipeSourcesChanged()
+    if sourceRefreshQueued then return end
+    sourceRefreshQueued = true
+    C_Timer.After(0, function()
+        sourceRefreshQueued = false
+        if addon.OnRecipeFindsChanged then addon.OnRecipeFindsChanged() end
+    end)
+end
+
 local function recordFind(id, recipe, npc, name)
     indexFinds()
     local settings = addon.GetAccountSettings()
@@ -60,6 +69,7 @@ local function recordFind(id, recipe, npc, name)
         entry = { sources = {} }
         settings.recipeFinds[id] = entry
     end
+    if recipe then entry.profession = recipe[1] end
     local changed = recipe and entry.spell ~= recipe[2]
     if changed then
         if entry.spell then findsBySpell[entry.spell][id] = nil end
@@ -71,14 +81,55 @@ local function recordFind(id, recipe, npc, name)
         entry.sources[npc] = name
         changed = true
     end
-    if changed and not sourceRefreshQueued then
-        sourceRefreshQueued = true
-        C_Timer.After(0, function()
-            sourceRefreshQueued = false
-            if addon.OnRecipeFindsChanged then addon.OnRecipeFindsChanged() end
-        end)
-    end
+    if changed then notifyRecipeSourcesChanged() end
     return changed
+end
+
+function addon.GetObservedProfessionRecipes(profession)
+    local ids = {}
+    for itemID, entry in pairs(addon.GetAccountSettings().recipeFinds or {}) do
+        local known = recipeItems[itemID]
+        if entry.spell and (entry.profession or (known and known[1])) == profession then ids[entry.spell] = true end
+    end
+    return ids
+end
+
+function addon.GetObservedMerchantNames(spell)
+    local names, seen = {}, {}
+    indexFinds()
+    for _, entry in pairs(findsBySpell[spell] or {}) do
+        for name in pairs(entry.merchants or {}) do
+            if not seen[name] then names[#names + 1], seen[name] = name, true end
+        end
+    end
+    table.sort(names)
+    return names
+end
+
+local function scanMerchantRecipes()
+    if not GetNumMerchantItems or not GetMerchantItemLink then return end
+    local guid = UnitGUID("npc")
+    if type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) or not guid:match("^Creature%-") then return end
+    local name = UnitName("npc")
+    if issecretvalue and issecretvalue(name) then return end
+    name = cleanSourceName(name)
+    if name == "" then return end
+    for slot = 1, GetNumMerchantItems() do
+        local link = GetMerchantItemLink(slot)
+        if type(link) == "string" and not (issecretvalue and issecretvalue(link)) then
+            local itemID = tonumber(link:match("|Hitem:(%d+)"))
+            local recipe = itemID and resolveRecipe(itemID)
+            if recipe then
+                recordFind(itemID, recipe)
+                local entry = addon.GetAccountSettings().recipeFinds[itemID]
+                entry.merchants = entry.merchants or {}
+                if not entry.merchants[name] then
+                    entry.merchants[name] = true
+                    notifyRecipeSourcesChanged()
+                end
+            end
+        end
+    end
 end
 
 function addon.GetObservedRecipeSource(spell)
@@ -212,23 +263,36 @@ local function candidateNames(candidates)
     return table.concat(names, ", ")
 end
 
+local function isCarriedItem(owner, itemID)
+    if not owner or not owner.GetBagID or not owner.GetID then return false end
+    local bag, slot = owner:GetBagID(), owner:GetID()
+    if issecretvalue and (issecretvalue(bag) or issecretvalue(slot)) then return false end
+    if type(bag) ~= "number" or type(slot) ~= "number" or slot < 1
+        or bag < 0 or bag > (NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4) then return false end
+    local info = container.GetContainerItemInfo(bag, slot)
+    return info and not (issecretvalue and (issecretvalue(info) or issecretvalue(info.itemID)))
+        and info.itemID == itemID
+end
+
 if TooltipDataProcessor and Enum.TooltipDataType then
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
         if tooltip ~= GameTooltip or tooltip:IsForbidden() or not IsInGuild() then return end
         local auction = AuctionHouseFrame or AuctionFrame
         local bank = BankFrame
-        local owner = tooltip:GetOwner()
+        local itemOwner = tooltip:GetOwner()
+        local owner = itemOwner
         while owner and owner ~= auction and owner ~= bank do owner = owner:GetParent() end
-        if not owner or not owner:IsShown() then return end
+        if owner and not owner:IsShown() then return end
         if not data or (issecretvalue and issecretvalue(data)) then return end
         local id = data.id
         if type(id) ~= "number" or (issecretvalue and issecretvalue(id)) or id <= 0 then return end
+        if not owner and not isCarriedItem(itemOwner, id) then return end
         local recipe = resolveRecipe(id)
         if not recipe then return end
         local needs, checked, names = addon.guild.GetRecipeNeeds(recipe[1], recipe[2])
         if checked == 0 then
             tooltip:AddLine(T("Gilde · Keine geteilte Rezeptliste für diesen Beruf."), 0.8, 0.8, 0.8, true)
-        elseif owner == bank then
+        elseif not owner or owner == bank then
             if #needs > 0 then
                 tooltip:AddLine(T("Gilde · Fehlt laut geteiltem Stand: %s"):format(candidateNames(needs)), 1, 0.85, 0.55, true)
             else
@@ -408,6 +472,8 @@ events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 events:RegisterEvent("BANKFRAME_OPENED")
 events:RegisterEvent("BANKFRAME_CLOSED")
 events:RegisterEvent("BAG_UPDATE_DELAYED")
+events:RegisterEvent("MERCHANT_SHOW")
+events:RegisterEvent("MERCHANT_UPDATE")
 events:SetScript("OnEvent", function(_, event, message, success)
     if event == "CHAT_MSG_LOOT" then
         showLootNeed(message)
@@ -425,6 +491,8 @@ events:SetScript("OnEvent", function(_, event, message, success)
         pendingItemData[id] = nil
         local recipe = success and resolveRecipe(id)
         if recipe then observeItem(id, recipe) end
+    elseif event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then
+        scanMerchantRecipes()
     elseif event == "BANKFRAME_OPENED" then
         bankOpen = true
         queueBankScan()

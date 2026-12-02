@@ -158,6 +158,8 @@ local function reconcileProfessions()
     for base in pairs(saved) do
         if not learned[base] then
             saved[base], lastPublish[base] = nil, nil
+            local snapshots = addon.GetSettings().sharedOwnRecipeLists
+            if snapshots then snapshots[base] = nil end
             publish(base, {})
             removed = true
         end
@@ -249,8 +251,18 @@ function guild.RequestRecipes(member)
         or now - lastRecipeRequest < 5 then return end
     lastRecipeRequest = now
     local token = ("%d%d"):format(time(), math.random(100000, 999999))
-    recipeRequest = { member = member.id, token = token, expires = now + 60, transfers = {} }
+    recipeRequest = { member = member.id, token = token, expires = now + 60, quietUntil = now + 10, transfers = {} }
     send("R", token .. ":" .. member.id)
+    return true
+end
+
+function guild.RecordLearnedRecipes(profession, learned)
+    local settings = addon.GetSettings()
+    settings.sharedOwnRecipeLists = settings.sharedOwnRecipeLists or {}
+    local ids = {}
+    for id in pairs(learned) do ids[#ids + 1] = id end
+    table.sort(ids)
+    settings.sharedOwnRecipeLists[profession.professionID] = { ids = ids, updated = time() }
 end
 
 local function ownRecipes()
@@ -262,6 +274,9 @@ local function ownRecipes()
             for _, entry in ipairs(snapshot.craftable or {}) do ids[#ids + 1] = entry.id end
             recipes[base] = { ids = ids, updated = snapshot.updated }
         end
+    end
+    for base, snapshot in pairs(settings.sharedOwnRecipeLists or {}) do
+        if settings.skills and settings.skills[base] then recipes[base] = snapshot end
     end
     return recipes
 end
@@ -311,6 +326,7 @@ local function receiveRecipes(key, payload)
         ids[#ids + 1] = id
     end
     transfer.parts[part], transfer.count = ids, transfer.count + 1
+    request.quietUntil = GetTime() + 4
     if transfer.count ~= total then return end
     local combined, seen = {}, {}
     for _, block in ipairs(transfer.parts) do
@@ -324,6 +340,38 @@ local function receiveRecipes(key, payload)
     recipeCache[key] = recipeCache[key] or {}
     recipeCache[key][base] = { ids = combined, updated = updated > 0 and math.min(updated, time()) or nil }
     if addon.OnGuildChanged then addon.OnGuildChanged() end
+end
+
+local autoRecipes
+function guild.StopAutoRecipes()
+    if not autoRecipes then return end
+    autoRecipes:Cancel()
+    autoRecipes = nil
+end
+
+function guild.StartAutoRecipes()
+    guild.StopAutoRecipes()
+    if not syncScope() then return end
+    guild.Refresh()
+    local requested = {}
+    local idleSince = GetTime()
+    autoRecipes = C_Timer.NewTicker(2, function()
+        local now = GetTime()
+        if recipeRequest and now < recipeRequest.expires and now < recipeRequest.quietUntil then
+            idleSince = now
+            return
+        end
+        local own = ownIdentity()
+        for _, member in ipairs(guild.GetMembers()) do
+            if member.online and member.id ~= own and not requested[member.id] then
+                if guild.RequestRecipes(member) then
+                    requested[member.id], idleSince = true, now
+                end
+                return
+            end
+        end
+        if now - idleSince >= 15 then guild.StopAutoRecipes() end
+    end)
 end
 
 function guild.GetMembers()
@@ -374,6 +422,25 @@ function guild.GetMembers()
         return members, waitingForRoster and T("Gildenliste wird geladen …") or T("Noch keine Handwerksfertigkeiten aus deiner Gilde geteilt.")
     end
     return members, (T("%d Gildencharaktere mit geteilten Handwerksfertigkeiten")):format(#members)
+end
+
+function guild.GetKnownRecipeCrafters(professionID)
+    local own, known = ownIdentity(), {}
+    local members = guild.GetMembers()
+    for _, member in ipairs(members) do
+        local snapshot = member.recipes[professionID]
+        if member.id ~= own and snapshot and snapshot.updated then
+            for _, recipeID in ipairs(snapshot.ids) do
+                local names = known[recipeID]
+                if not names then
+                    names = {}
+                    known[recipeID] = names
+                end
+                names[#names + 1] = member.name
+            end
+        end
+    end
+    return known
 end
 
 function guild.GetRecipeNeeds(professionID, recipeID, members)

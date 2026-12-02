@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.15 – Early Access Beta
+
+- Added guild recipe hints to inventory tooltips, matching the bank view.
+- Opening the addon refreshes your learned recipes and requests recipe lists from online guildmates. The last received lists remain visible for offline members.
+- Unlearned profession catalogs highlight recipes known by guildmates and list the crafters below the materials.
+- Recipes remain visible when materials or sources are unavailable. The catalog also includes recipes discovered through shared guild lists or local observations.
+- Confirmed Forever sources take priority over historical hints. Mapped recipe items seen at NPC vendors can now update the source locally.
+
 ## 1.5.14 – Early Access Beta
 
 - Auction House tooltips show which guildmates have learned a recipe, based on their last shared recipe lists.

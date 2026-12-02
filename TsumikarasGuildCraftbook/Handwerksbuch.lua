@@ -314,7 +314,8 @@ addNumberArrows(goalInput, function() return displayedSkillCap or 9999 end,
 local goalEstimateText = label(window, "GameFontHighlightSmall", 703, -522, 91)
 goalEstimateText:SetJustifyH("RIGHT")
 local professionButtons = {}
-local pendingProfession
+local pendingProfession, ownRecipeScan
+local stopOwnRecipeScan
 local function setIcon(control)
     local icon = control:CreateTexture(nil, "ARTWORK")
     icon:SetPoint("LEFT", 5, 0)
@@ -477,6 +478,11 @@ materialScroll:SetScrollChild(materialBody)
 local materialText = label(materialBody, "GameFontHighlightSmall", 0, 0, 340)
 materialText:SetJustifyV("TOP")
 local materialRows = {}
+local guildCrafters = label(window, "GameFontHighlight", 423, -516, 355)
+guildCrafters:SetJustifyV("TOP")
+guildCrafters:SetWordWrap(true)
+guildCrafters:SetMaxLines(5)
+guildCrafters:Hide()
 local speak = button("Auswahl vorlesen", 132, 551, -10, function()
     local text = detailTitle:GetText()
     if not text or text == "" then return end
@@ -866,7 +872,11 @@ do
     detailPreview:SetScript("OnHide", closeOutputTooltip)
 end
 
-local function showDetails(entry, output)
+local function showDetails(entry, output, guildKnown)
+    local names = entry and guildKnown and guildKnown[entry.id]
+    guildCrafters:SetShown(entry ~= nil and guildKnown ~= nil)
+    guildCrafters:SetText(names and T("Kann in der Gilde herstellen: %s"):format(table.concat(names, ", "))
+        or T("Laut geteiltem Gildenstand ist kein Hersteller bekannt."))
     local canCraft = mode == "craft" and not catalogView
     local showCraft = canCraft and entry ~= nil
     local active = showCraft and not cachedView and not (trade.IsDataSourceChanging and trade.IsDataSourceChanging())
@@ -996,7 +1006,7 @@ local function lower(text)
     return (strlower or string.lower)(text)
 end
 
-local function recipeSource(id)
+local function recipeSource(id, knownInGuild)
     local observation, hasDrop = addon.GetObservedRecipeSource(id)
     local function withObservation(source)
         return hasDrop and (source .. "\n" .. observation) or source
@@ -1008,12 +1018,22 @@ local function recipeSource(id)
         names[#names + 1] = map and ("%s (%s)"):format(vendor[1], map.name) or vendor[1]
         seen[vendor[1]] = true
     end
-    for _, name in ipairs(addon.observedRecipeVendors[id] or {}) do
-        if not seen[name] then names[#names + 1] = name end
+    for _, sources in ipairs({ addon.observedRecipeVendors[id] or {}, addon.GetObservedMerchantNames(id) }) do
+        for _, name in ipairs(sources) do
+            if not seen[name] then
+                names[#names + 1], seen[name] = name, true
+            end
+        end
     end
-    if #names > 0 then return withObservation(T("Händler:") .. " " .. table.concat(names, " · ")) end
-    if addon.trainerRanks[id] then return withObservation(T("Beim Berufslehrer erhältlich")) end
+    local trainer = addon.trainerRanks[id] and T("Forever-Herkunft: Berufslehrer")
+    if #names > 0 then
+        local vendors = T("Händler:") .. " " .. table.concat(names, " · ")
+        return withObservation(trainer and (trainer .. "\n" .. vendors) or vendors)
+    end
+    if trainer then return withObservation(trainer) end
     if addon.automaticRecipes[id] then return withObservation(T("Wird mit dem Beruf automatisch gelernt.")) end
+    if hasDrop then return observation end
+    if knownInGuild then return T("In Forever von Gildenmitgliedern gelernt.") end
 
     local historical = addon.historicRecipeSources[id]
     if historical then
@@ -1033,15 +1053,34 @@ local function recipeSource(id)
     return observation or T("Bezugsquelle für Forever noch nicht erfasst.")
 end
 
-local function catalogEntry(professionID, group, id, data)
+local function catalogEntry(professionID, group, id, data, knownInGuild)
     local name = C_Spell.GetSpellName(id) or (data and data.n)
-    if not name then return nil end
-    local source = recipeSource(id)
+    name = name or T("Rezept #%d"):format(id)
+    local source = recipeSource(id, knownInGuild)
     return { id = id, name = name, source = source, group = group, tier = professionID,
         baseProfession = professionID, search = lower(table.concat({ name, group, source }, " ")) }
 end
 
+local function appendCatalogRecipes(entries, professionID, group, excluded, known)
+    local data = catalog[professionID] or {}
+    local function add(id)
+        if excluded[id] then return end
+        excluded[id] = true
+        entries[#entries + 1] = catalogEntry(professionID, group, id, data[id], known[id])
+    end
+    for id in pairs(data) do add(id) end
+    for id in pairs(known) do add(id) end
+    for id in pairs(addon.GetObservedProfessionRecipes(professionID)) do add(id) end
+end
+
+local function compareCatalogNames(a, b)
+    if a.name == b.name then return a.id < b.id end
+    return a.name < b.name
+end
+
 render = function()
+    local guildKnown = mode ~= "guild" and catalogView and loadedProfession and not learnedProfessions[loadedProfession]
+        and addon.guild.GetKnownRecipeCrafters(loadedProfession) or nil
     local query = mode ~= "guild" and lower(search:GetText()) or ""
     searchHint:SetShown(query == "" and not search:HasFocus())
     local filtered = {}
@@ -1085,6 +1124,9 @@ render = function()
         local output = entry and mode ~= "guild" and recipeOutput(entry)
         if entry == current then currentOutput = output end
         local recipeIcon = output and output.icon
+        local muted = entry and guildKnown and not guildKnown[entry.id]
+        row:SetAlpha(muted and 0.62 or 1)
+        row.icon:SetDesaturated(not not muted)
         row.icon:SetShown(not not recipeIcon)
         if recipeIcon then row.icon:SetTexture(recipeIcon) end
         local textX = recipeIcon and 42 or 7
@@ -1154,7 +1196,7 @@ render = function()
     detailsPanel:SetShown(showLists)
     resultText:SetShown(showLists)
     selected = current and current.id or nil
-    showDetails(current, currentOutput)
+    showDetails(current, currentOutput, guildKnown)
 end
 
 addon.ApplyAccessibility = function()
@@ -1308,19 +1350,23 @@ craftSelected = function()
     transaction:CraftRecipe(info.recipeID, amount, info.unlockedRecipeLevel)
 end
 
+local excludedCatalogIDs = {}
 local function refresh(profession, ids)
     loadedProfession = profession.professionID
     cachedView = false
     craftable, missing = {}, {}
     trainerGoals = {}
-    addon.guild.RecordProfession(profession)
     local professionID = profession.professionID
     local group = profession.professionName or professionNames[professionID] or "Beruf"
     local recipes = catalog[professionID] or {}
     local seen, learned = {}, {}
+    excludedCatalogIDs = {}
     local available = 0
     for _, id in ipairs(ids) do
         local info = trade.GetRecipeInfo(id)
+        if info and (info.isDummyRecipe or info.isGatheringRecipe or info.isRecraft) then
+            seen[id], excludedCatalogIDs[id] = true, true
+        end
         if info and info.name and not (info.isRecraft or info.isDummyRecipe or info.isGatheringRecipe) then
             if info.learned then
                 learned[id] = true
@@ -1366,13 +1412,11 @@ local function refresh(profession, ids)
                 if profession.skillLevel and rank > profession.skillLevel and (not goal or rank < goal.rank) then
                     trainerGoals[professionID] = { rank = rank, name = C_Spell.GetSpellName(id) or data.n }
                 end
-            elseif next(data.r) or addon.recipeVendors[id] or addon.observedRecipeVendors[id]
-                or addon.GetObservedRecipeSource(id) then
-                local entry = catalogEntry(professionID, group, id, data)
-                if entry then missing[#missing + 1] = entry end
             end
         end
     end
+    for id in pairs(learned) do seen[id], excludedCatalogIDs[id] = true, true end
+    appendCatalogRecipes(missing, professionID, group, seen, addon.guild.GetKnownRecipeCrafters(professionID))
 
     local function byName(a, b)
         if a.name == b.name then return a.id < b.id end
@@ -1385,13 +1429,16 @@ local function refresh(profession, ids)
         if a.count ~= b.count then return a.count > b.count end
         return byName(a, b)
     end)
-    status:SetText((T("%s  ·  %d jetzt herstellbar  ·  %d fehlend (ohne Lehrerrezepte)")):format(profession.professionName or T("Beruf"), available, #missing))
+    status:SetText(T("%s  ·  %d jetzt herstellbar  ·  %d fehlend"):format(profession.professionName or T("Beruf"), available, #missing))
     local settings = addon.GetSettings()
     settings.recipeSnapshots = settings.recipeSnapshots or {}
     settings.recipeSnapshots[loadedProfession] = {
         name = profession.professionName or T("Beruf"),
         craftable = craftable, missing = missing, trainerGoals = trainerGoals, updated = time(),
+        excludedCatalogIDs = excludedCatalogIDs,
     }
+    addon.guild.RecordLearnedRecipes(profession, learned)
+    addon.guild.RecordProfession(profession)
     addon.cooldowns.ObserveRecipes(craftable)
     render()
 end
@@ -1400,17 +1447,40 @@ addon.OnCraftCooldownReady = function()
     if window:IsShown() and mode == "craft" then render() end
 end
 
+local showProfessionCatalog
+local function refreshMissingSources()
+    if not loadedProfession or catalogView then return end
+    local known, seen = addon.guild.GetKnownRecipeCrafters(loadedProfession), {}
+    for id in pairs(excludedCatalogIDs) do seen[id] = true end
+    for _, entry in ipairs(craftable) do seen[entry.id] = true end
+    for _, entry in ipairs(missing) do
+        seen[entry.id] = true
+        entry.source = recipeSource(entry.id, known[entry.id])
+        entry.search = lower(table.concat({ entry.name, entry.group, entry.source }, " "))
+    end
+    local group = trade.GetTradeSkillDisplayName(loadedProfession) or T(professionNames[loadedProfession])
+    appendCatalogRecipes(missing, loadedProfession, group, seen, known)
+    table.sort(missing, compareCatalogNames)
+end
+
 addon.OnGuildChanged = function()
-    if mode == "guild" and window:IsShown() then render() end
+    if not window:IsShown() then return end
+    if mode == "guild" then
+        render()
+    elseif catalogView and loadedProfession then
+        showProfessionCatalog(loadedProfession)
+    elseif loadedProfession then
+        refreshMissingSources()
+        if mode == "missing" then render() end
+    end
 end
 
 addon.OnRecipeFindsChanged = function()
-    for _, entries in ipairs({ catalogView and craftable or {}, missing }) do
-        for _, entry in ipairs(entries) do
-            entry.source = recipeSource(entry.id)
-            entry.search = lower(table.concat({ entry.name, entry.group, entry.source }, " "))
-        end
+    if mode ~= "guild" and catalogView and loadedProfession then
+        showProfessionCatalog(loadedProfession)
+        return
     end
+    refreshMissingSources()
     if window:IsShown() and mode ~= "guild" then render() end
 end
 
@@ -1448,19 +1518,25 @@ local function closeConcealedProfession()
     restoreProfessionFrame()
 end
 
-local function loadLiveProfession(skillLineID, conceal)
+local function readLiveProfession(skillLineID)
     local profession = not InCombatLockdown() and ownProfessionIsOpen()
         and not (trade.IsDataSourceChanging and trade.IsDataSourceChanging()) and trade.GetBaseProfessionInfo()
-    if not profession or profession.professionID ~= skillLineID then return false end
+    if not profession or profession.professionID ~= skillLineID then return end
     local ids = trade.GetAllRecipeIDs and trade.GetAllRecipeIDs()
     if not ids or #ids == 0 then
         if not trade.GetFilteredRecipeIDs or not Professions or not Professions.IsUsingDefaultFilters
             or not Professions.IsUsingDefaultFilters(true)
             or (trade.GetRecipeItemNameFilter and (trade.GetRecipeItemNameFilter() or "") ~= "")
-            or not trade.GetShowLearned() then return false end
+            or not trade.GetShowLearned() then return end
         ids = trade.GetFilteredRecipeIDs()
     end
-    if not ids or (#ids == 0 and next(catalog[skillLineID] or {})) then return false end
+    if not ids or (#ids == 0 and next(catalog[skillLineID] or {})) then return end
+    return profession, ids
+end
+
+local function loadLiveProfession(skillLineID, conceal)
+    local profession, ids = readLiveProfession(skillLineID)
+    if not profession then return false end
     if conceal or pendingProfession then concealProfessionFrame() end
     pendingProfession = nil
     catalogView = false
@@ -1468,18 +1544,12 @@ local function loadLiveProfession(skillLineID, conceal)
     return true
 end
 
-local function showProfessionCatalog(skillLineID)
+showProfessionCatalog = function(skillLineID)
     loadedProfession, catalogView, mode = skillLineID, true, "craft"
     craftable, missing, trainerGoals = {}, {}, {}
     local group = trade.GetTradeSkillDisplayName(skillLineID) or T(professionNames[skillLineID])
-    for id, data in pairs(catalog[skillLineID] or {}) do
-        if next(data.r) or addon.recipeVendors[id] or addon.observedRecipeVendors[id]
-            or addon.GetObservedRecipeSource(id) then
-            local entry = catalogEntry(skillLineID, group, id, data)
-            if entry then craftable[#craftable + 1] = entry end
-        end
-    end
-    table.sort(craftable, function(a, b) return a.name < b.name end)
+    appendCatalogRecipes(craftable, skillLineID, group, {}, addon.guild.GetKnownRecipeCrafters(skillLineID))
+    table.sort(craftable, compareCatalogNames)
     local message = learnedProfessions[skillLineID] and T("Katalogvorschau · Materialien ansehen") or T("Nicht gelernt · Materialien ansehen")
     if #craftable == 0 then message = T("Öffne diesen Beruf in WoW und klicke erneut auf sein Symbol.") end
     status:SetText(("%s · %s"):format(group, message))
@@ -1494,16 +1564,26 @@ local function showSnapshot(skillLineID)
         return
     end
     loadedProfession, cachedView, catalogView = skillLineID, true, false
-    craftable, missing, trainerGoals = snapshot.craftable, snapshot.missing, snapshot.trainerGoals
-    for _, entry in ipairs(missing) do
-        entry.source = recipeSource(entry.id)
-        entry.search = lower(table.concat({ entry.name, entry.group, entry.source }, " "))
+    craftable, missing, trainerGoals = snapshot.craftable, {}, snapshot.trainerGoals
+    local excluded, known = {}, addon.guild.GetKnownRecipeCrafters(skillLineID)
+    excludedCatalogIDs = snapshot.excludedCatalogIDs or {}
+    for id in pairs(excludedCatalogIDs) do excluded[id] = true end
+    for _, entry in ipairs(craftable) do excluded[entry.id] = true end
+    for _, entry in ipairs(snapshot.missing or {}) do
+        if not excluded[entry.id] then
+            excluded[entry.id] = true
+            local data = catalog[skillLineID] and catalog[skillLineID][entry.id]
+            missing[#missing + 1] = catalogEntry(skillLineID, snapshot.name, entry.id, data, known[entry.id])
+        end
     end
+    appendCatalogRecipes(missing, skillLineID, snapshot.name, excluded, known)
+    table.sort(missing, compareCatalogNames)
     status:SetText((T("%s  ·  Gespeicherter Stand  ·  %d fehlende Rezepte")):format(snapshot.name, #missing))
     render()
 end
 
 loadProfession = function(skillLineID, preserveSelection)
+    if ownRecipeScan then stopOwnRecipeScan() end
     if requestedProfession ~= skillLineID then selectedTier = nil end
     requestedProfession, loadedProfession = skillLineID, nil
     if not preserveSelection then listStart, selected = 1, nil end
@@ -1536,6 +1616,68 @@ loadProfession = function(skillLineID, preserveSelection)
             showSnapshot(skillLineID)
         end)
     end
+end
+
+stopOwnRecipeScan = function()
+    if not ownRecipeScan then return end
+    closeConcealedProfession()
+    ownRecipeScan = nil
+end
+
+local function startOwnRecipeScan()
+    if ownRecipeScan or not trade.OpenTradeSkill or InCombatLockdown()
+        or (ProfessionsFrame and ProfessionsFrame:IsShown()) then return end
+    local queue = {}
+    for _, id in ipairs(professionOrder) do
+        if learnedProfessions[id] then queue[#queue + 1] = id end
+    end
+    if #queue == 0 then return end
+    local scan = {}
+    ownRecipeScan = scan
+    local function scanNext(index)
+        if ownRecipeScan ~= scan then return end
+        local id = queue[index]
+        if not id or not window:IsShown() or InCombatLockdown() then
+            stopOwnRecipeScan()
+            if window:IsShown() and requestedProfession and learnedProfessions[requestedProfession]
+                and mode ~= "guild" and not InCombatLockdown() then
+                loadProfession(requestedProfession, true)
+            end
+            return
+        end
+        local ok, opened = pcall(trade.OpenTradeSkill, id)
+        if not ok or opened == false then
+            C_Timer.After(0, function() scanNext(index + 1) end)
+            return
+        end
+        concealProfessionFrame()
+        local deadline = GetTime() + 3
+        local function collect()
+            if ownRecipeScan ~= scan then return end
+            if not window:IsShown() or InCombatLockdown() then stopOwnRecipeScan(); return end
+            local profession, ids = readLiveProfession(id)
+            local learned, complete = {}, profession ~= nil
+            for _, recipeID in ipairs(ids or {}) do
+                local info = trade.GetRecipeInfo(recipeID)
+                if not info or not info.name then
+                    complete = false
+                elseif info.learned and not (info.isRecraft or info.isDummyRecipe or info.isGatheringRecipe) then
+                    learned[recipeID] = true
+                    learned[info.recipeID or recipeID] = true
+                end
+            end
+            if not complete and GetTime() < deadline then C_Timer.After(0.15, collect); return end
+            if complete then
+                addon.guild.RecordLearnedRecipes(profession, learned)
+                addon.guild.RecordProfession(profession)
+                if mode == "guild" then render() end
+            end
+            closeConcealedProfession()
+            C_Timer.After(0.10, function() scanNext(index + 1) end)
+        end
+        C_Timer.After(0.15, collect)
+    end
+    scanNext(1)
 end
 
 local function refreshProfessionButtons()
@@ -1580,6 +1722,12 @@ professionEvents:SetScript("OnEvent", function(_, event)
         return
     elseif event == "PLAYER_REGEN_ENABLED" then
         disenchant:Enable()
+        if not ownRecipeScan and hiddenProfessionFrame and not pendingProfession and cachedView then closeConcealedProfession() end
+    end
+    if ownRecipeScan and (event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_CLOSE"
+        or event == "TRADE_SKILL_LIST_UPDATE" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED") then
+        if event == "TRADE_SKILL_SHOW" then concealProfessionFrame() end
+        return
     end
     if event == "BAG_UPDATE_DELAYED" then
         if window:IsShown() and mode == "craft" and loadedProfession and not cachedView and not catalogView then
@@ -1648,12 +1796,18 @@ window:SetScript("OnShow", function()
     window:SetScale(addon.GetWindowPercent() / 100)
     refreshProfessionButtons()
     addon.ApplyAccessibility()
-    if mode == "guild" then addon.guild.Refresh() end
+    addon.guild.StartAutoRecipes()
     if requestedProfession and learnedProfessions[requestedProfession] then loadLiveProfession(requestedProfession) end
+    if not pendingProfession then
+        startOwnRecipeScan()
+        if ownRecipeScan and loadedProfession and not catalogView then cachedView = true end
+    end
     render()
 end)
 
 window:SetScript("OnHide", function()
+    addon.guild.StopAutoRecipes()
+    stopOwnRecipeScan()
     pendingProfession = nil
     if loadedProfession then cachedView = true end
     closeConcealedProfession()
