@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.1 — Early Access Beta
+
+- Updated Pincer Bites and Skywall Souffle to use Mild Spices instead of Simple Flour.
+- Reduced Skywall Souffle to one Small Egg per craft.
+- Updated SAF-T Tabs and SAF-T Copper Bomb to use Linen Cloth instead of Linen Cloak.
+- Updated the offline recipe catalog so material lists and planner estimates reflect the December 1 Forever hotfixes.
+
 ## 1.6.0 – Early Access Beta
 
 Early Access Beta for World of Warcraft: Forever.
