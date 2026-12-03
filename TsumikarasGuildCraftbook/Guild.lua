@@ -5,6 +5,8 @@ addon.guild = guild
 local prefix = "BerufskompassF"
 local scope, roster, shared = nil, {}, {}
 local recipeCache, recipeRequest = {}, nil
+local ownWishes, guildWishes, wishTimer = {}, {}, nil
+local wishLimit = 25
 local lastRecipeRequest, lastRecipeReply = -60, -60
 local lastQuery, lastReply, lastRoster = -60, -60, -60
 local lastPublish = {}
@@ -30,6 +32,7 @@ local function syncScope()
         or (scope and scope.character) ~= (current and current.character) then
         scope, roster, shared = current, {}, {}
         recipeCache, recipeRequest = {}, nil
+        ownWishes, guildWishes, wishTimer = {}, {}, nil
         lastRecipeRequest, lastRecipeReply = -60, -60
         if current then
             local settings = addon.GetSettings()
@@ -46,6 +49,13 @@ local function syncScope()
             end
             settings.guildRecipes = settings.guildRecipes or {}
             recipeCache = settings.guildRecipes
+            if settings.wishGuildID ~= current.guild or settings.wishCharacter ~= current.character then
+                settings.wishGuildID, settings.wishCharacter = current.guild, current.character
+                settings.ownWishes, settings.guildWishes = {}, {}
+            end
+            settings.ownWishes = settings.ownWishes or {}
+            settings.guildWishes = settings.guildWishes or {}
+            ownWishes, guildWishes = settings.ownWishes, settings.guildWishes
         elseif not IsInGuild() then
             local settings = addon.GetSettings()
             settings.sharedGuildID, settings.sharedGuildSkills = nil, nil
@@ -96,7 +106,106 @@ local function send(kind, payload)
     if #message <= 255 then C_ChatInfo.SendAddonMessage(prefix, message, "GUILD") end
 end
 
+function guild.OrderContext()
+    local current = syncScope()
+    return current and prefixRegistered and current.guild or nil, ownIdentity()
+end
+
+guild.OrderCharacter = identity
+
+function guild.GetOrderMember(key)
+    if not syncScope() then return end
+    local member = roster[key]
+    if not member then return end
+    local index = member.index
+    local offline
+    if index and GetGuildRosterLastOnline then
+        local name, _, _, _, _, _, _, _, online = GetGuildRosterInfo(index)
+        if identity(name) == key and not (issecretvalue and issecretvalue(online)) then
+            if online then return member.name, true end
+            local ok, years, months, days, hours = pcall(GetGuildRosterLastOnline, index)
+            if ok and not (issecretvalue and (issecretvalue(years) or issecretvalue(months)
+                or issecretvalue(days) or issecretvalue(hours))) and type(days) == "number" then
+                offline = ((years or 0) * 365 + (months or 0) * 28 + days) * 86400 + (hours or 0) * 3600
+            end
+        end
+    end
+    return member.name, member.online, offline
+end
+
+function guild.SendOrder(payload)
+    send("O", payload)
+end
+
 local findQueue, findScope, findTimer = {}, nil, nil
+
+local function sendWishes()
+    local ids = {}
+    for id in pairs(ownWishes) do ids[#ids + 1] = id end
+    table.sort(ids)
+    send("W", table.concat(ids, ","))
+end
+
+local function wishesChanged()
+    local current = scope
+    if not wishTimer then
+        wishTimer = C_Timer.NewTimer(0.6, function()
+            if syncScope() ~= current then return end
+            wishTimer = nil
+            sendWishes()
+        end)
+    end
+    if addon.OnRecipeWishesChanged then addon.OnRecipeWishesChanged() end
+end
+
+local function validWishID(id)
+    return type(id) == "number" and id >= 1 and id <= 9999999 and id == math.floor(id)
+end
+
+function guild.IsRecipeWanted(id)
+    return syncScope() ~= nil and ownWishes[id] == true
+end
+
+function guild.SetRecipeWanted(id, wanted)
+    if not syncScope() or not prefixRegistered or not validWishID(id) then return end
+    if wanted and not ownWishes[id] then
+        local count = 0
+        for _ in pairs(ownWishes) do count = count + 1 end
+        if count >= wishLimit then return false, wishLimit end
+    end
+    ownWishes[id] = wanted and true or nil
+    wishesChanged()
+    return true
+end
+
+function guild.GetRecipeWishes()
+    if not syncScope() then return {}, {} end
+    local wanted = {}
+    local own = ownIdentity()
+    for key, ids in pairs(guildWishes) do
+        if key ~= own and roster[key] then
+            for id in pairs(ids) do
+                wanted[id] = wanted[id] or {}
+                table.insert(wanted[id], roster[key].name)
+            end
+        end
+    end
+    for _, names in pairs(wanted) do table.sort(names) end
+    return wanted, ownWishes
+end
+
+function guild.GetRecipeWishers(id)
+    local names = {}
+    if not syncScope() then return names end
+    local own = ownIdentity()
+    for key, ids in pairs(guildWishes) do
+        if key ~= own and roster[key] and ids[id] then
+            names[#names + 1] = roster[key].name
+        end
+    end
+    table.sort(names)
+    return names
+end
 
 function guild.ShareRecipeFind(payload)
     if not guild.IsSharing() or not prefixRegistered then return end
@@ -263,6 +372,15 @@ function guild.RecordLearnedRecipes(profession, learned)
     for id in pairs(learned) do ids[#ids + 1] = id end
     table.sort(ids)
     settings.sharedOwnRecipeLists[profession.professionID] = { ids = ids, updated = time() }
+    if syncScope() then
+        local removed = false
+        for id in pairs(learned) do
+            if ownWishes[id] then
+                ownWishes[id], removed = nil, true
+            end
+        end
+        if removed then wishesChanged() end
+    end
 end
 
 local function ownRecipes()
@@ -484,10 +602,7 @@ events:SetScript("OnEvent", function(_, event, tag, message, channel, sender)
     if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_GUILD_UPDATE" or event == "INITIAL_CLUBS_LOADED" then
         if current then C_Timer.After(0, refreshSharedProfessions) end
         if event == "PLAYER_GUILD_UPDATE" then roster, lastRoster = {}, -60 end
-        if current and GetTime() - lastRoster >= 10 then
-            lastRoster = GetTime()
-            C_GuildInfo.GuildRoster()
-        end
+        if current then guild.Refresh() end
         if addon.OnGuildChanged then addon.OnGuildChanged() end
         return
     end
@@ -498,7 +613,9 @@ events:SetScript("OnEvent", function(_, event, tag, message, channel, sender)
             for index = 1, GetNumGuildMembers() do
                 local name, _, _, _, _, _, _, _, online = GetGuildRosterInfo(index)
                 local key = identity(name)
-                if key then fresh[key] = { name = name, online = not not online } end
+                if key and not (issecretvalue and issecretvalue(online)) then
+                    fresh[key] = { name = name, online = not not online, index = index }
+                end
             end
             local clubID = tonumber(current.guild)
             local ok, clubMembers = pcall(C_Club.GetClubMembers, clubID)
@@ -523,12 +640,16 @@ events:SetScript("OnEvent", function(_, event, tag, message, channel, sender)
                 for key in pairs(recipeCache) do
                     if not roster[key] then recipeCache[key] = nil end
                 end
+                for key in pairs(guildWishes) do
+                    if not roster[key] then guildWishes[key] = nil end
+                end
             end
             if waitingForRoster then
                 waitingForRoster = false
                 queryMembers()
             end
         end
+        if addon.orders then addon.orders.RosterChanged() end
         if addon.OnGuildChanged then addon.OnGuildChanged() end
         return
     end
@@ -537,8 +658,26 @@ events:SetScript("OnEvent", function(_, event, tag, message, channel, sender)
     if tag ~= prefix or channel ~= "GUILD" then return end
     local key = identity(sender)
     if not key or not roster[key] then return end
-    local kind, guildID, payload = message:match("^([QSPXRDF]);([^;]+);(.*)$")
+    local kind, guildID, payload = message:match("^([QSPXRDFWO]);([^;]+);(.*)$")
     if guildID ~= current.guild then return end
+    if kind == "O" then
+        if addon.orders then addon.orders.Receive(key, payload) end
+        return
+    end
+    if kind == "W" then
+        if key == ownIdentity() or not payload:match("^[%d,]*$") then return end
+        if payload:find(",,", 1, true) or payload:sub(1, 1) == "," or payload:sub(-1) == "," then return end
+        local ids, count = {}, 0
+        for value in payload:gmatch("%d+") do
+            local id = tonumber(value)
+            count = count + 1
+            if count > wishLimit or not validWishID(id) then return end
+            ids[id] = true
+        end
+        guildWishes[key] = next(ids) and ids or nil
+        if addon.OnRecipeWishesChanged then addon.OnRecipeWishesChanged() end
+        return
+    end
     if kind == "F" then
         if addon.ReceiveRecipeFind then addon.ReceiveRecipeFind(payload) end
         return
@@ -555,10 +694,13 @@ events:SetScript("OnEvent", function(_, event, tag, message, channel, sender)
     end
     if kind == "Q" then
         local now = GetTime()
-        if not guild.IsSharing() or now - lastReply < 15 then return end
+        if now - lastReply < 15 then return end
         lastReply = now
         C_Timer.After(0.2 + math.random(), function()
-            if syncScope() ~= current or not guild.IsSharing() then return end
+            if syncScope() ~= current then return end
+            sendWishes()
+            if addon.orders then addon.orders.Sync() end
+            if not guild.IsSharing() then return end
             local learned = reconcileProfessions()
             if not learned then return end
             local ids = {}

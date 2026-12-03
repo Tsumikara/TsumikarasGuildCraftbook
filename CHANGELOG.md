@@ -1,5 +1,16 @@
 # Changelog
 
+# Tsumikara’s Guild Craftbook 1.6.0
+
+Early Access Beta for World of Warcraft: Forever.
+
+- Added a Level Planner with saved skill targets, material lists and shortcuts to the selected recipe in Craft.
+- Added a profit-ranked table for learned recipes, showing estimated profit before fees and shopping costs for missing ingredients.
+- Added independent auction price tracking and cached unit prices in crafting and planning views. No Auctionator dependency.
+- Added Guild recipe wishlists with loot and inventory hints, plus crafting requests that can be claimed when the requester is offline.
+- Added automatic crafting order updates for confirmed shipments and collected WoW mail attachments.
+- Added an item preview for enchant targets, improved recipe and guild layouts, and expanded the German and English tutorial.
+
 ## 1.5.15 – Early Access Beta
 
 - Added guild recipe hints to inventory tooltips, matching the bank view.

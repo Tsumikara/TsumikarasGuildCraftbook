@@ -289,6 +289,10 @@ if TooltipDataProcessor and Enum.TooltipDataType then
         if not owner and not isCarriedItem(itemOwner, id) then return end
         local recipe = resolveRecipe(id)
         if not recipe then return end
+        local wishers = addon.guild.GetRecipeWishers(recipe[2])
+        if #wishers > 0 then
+            tooltip:AddLine(T("Gilde · Gesucht von: %s"):format(table.concat(wishers, ", ")), 1, 0.85, 0.55, true)
+        end
         local needs, checked, names = addon.guild.GetRecipeNeeds(recipe[1], recipe[2])
         if checked == 0 then
             tooltip:AddLine(T("Gilde · Keine geteilte Rezeptliste für diesen Beruf."), 0.8, 0.8, 0.8, true)
@@ -330,11 +334,114 @@ local function showLootNeed(message)
     lootSources[id] = nil
     observeItem(id, recipe, source and source.npc, source and source.name)
     if not recipe then return end
+    local wishers = addon.guild.GetRecipeWishers(recipe[2])
+    if #wishers > 0 then
+        DEFAULT_CHAT_FRAME:AddMessage(T("Gilde · %s gesucht von: %s"):format(link, table.concat(wishers, ", ")), 1, 0.82, 0.32)
+        return
+    end
     local candidates = addon.guild.GetRecipeNeeds(recipe[1], recipe[2])
     if #candidates > 0 then
         DEFAULT_CHAT_FRAME:AddMessage(T("Berufskompass") .. ": "
             .. (T("%s fehlt laut zuletzt geteiltem Stand bei %s.")):format(link, candidateNames(candidates)), 1, 0.82, 0.32)
     end
+end
+
+local wishWindow, wishScroll, wishBody, wishEmpty
+local wishRows = {}
+
+function addon.RefreshRecipeWishes()
+    if not wishWindow or not wishWindow:IsShown() then return end
+    local wanted, own = addon.guild.GetRecipeWishes()
+    local rows = {}
+    for id in pairs(own) do wanted[id] = wanted[id] or {} end
+    for id, names in pairs(wanted) do
+        local name = C_Spell.GetSpellName(id)
+        if not name then
+            for _, recipes in pairs(addon.recipes) do
+                if recipes[id] and recipes[id].n then
+                    name = recipes[id].n
+                    break
+                end
+            end
+        end
+        rows[#rows + 1] = { id = id, name = name or T("Rezept #%d"):format(id), names = names, own = own[id] }
+    end
+    table.sort(rows, function(a, b)
+        if a.own ~= b.own then return a.own == true end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.id < b.id
+    end)
+
+    local height = 0
+    for index, entry in ipairs(rows) do
+        local row = wishRows[index]
+        if not row then
+            row = CreateFrame("Frame", nil, wishBody)
+            row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            row.label:SetPoint("TOPLEFT", 0, -4)
+            row.label:SetJustifyH("LEFT")
+            row.label:SetWordWrap(true)
+            row.remove = theme.CreateButton(row, "Entfernen", function()
+                addon.guild.SetRecipeWanted(row.recipeID, false)
+            end)
+            row.remove:SetSize(98, 24)
+            row.remove:SetPoint("TOPRIGHT")
+            wishRows[index] = row
+        end
+        row.recipeID = entry.id
+        local names = table.concat(entry.names, ", ")
+        if entry.own then names = T("Du") .. (names ~= "" and ", " .. names or "") end
+        row.label:SetWidth(entry.own and 310 or 419)
+        row.label:SetText(entry.name .. "\n" .. T("Gesucht von: %s"):format(names))
+        row.remove:SetShown(not not entry.own)
+        theme.PaintButton(row.remove, false, addon.GetSettings().highContrast)
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 0, -height)
+        local rowHeight = math.max(30, math.ceil(row.label:GetStringHeight()) + 12)
+        row:SetSize(419, rowHeight)
+        row:Show()
+        height = height + rowHeight
+    end
+    for index = #rows + 1, #wishRows do wishRows[index]:Hide() end
+    wishBody:SetHeight(math.max(1, height))
+    wishScroll:UpdateScrollChildRect()
+    wishScroll:SetVerticalScroll(math.min(wishScroll:GetVerticalScroll(), wishScroll:GetVerticalScrollRange()))
+    wishEmpty:SetShown(#rows == 0)
+end
+
+function addon.ShowRecipeWishes()
+    if not wishWindow then
+        wishWindow = CreateFrame("Frame", "BerufskompassForeverRecipeWishes", UIParent, "BackdropTemplate")
+        wishWindow:SetSize(474, 340)
+        wishWindow:SetPoint("CENTER")
+        wishWindow:SetFrameStrata("FULLSCREEN_DIALOG")
+        wishWindow:SetToplevel(true)
+        wishWindow:SetClampedToScreen(true)
+        wishWindow:SetMovable(true)
+        local header = theme.ApplyWindow(wishWindow)
+        header:EnableMouse(true)
+        header:RegisterForDrag("LeftButton")
+        header:SetScript("OnDragStart", function() wishWindow:StartMoving() end)
+        header:SetScript("OnDragStop", function() wishWindow:StopMovingOrSizing() end)
+        tinsert(UISpecialFrames, wishWindow:GetName())
+        local close = CreateFrame("Button", nil, wishWindow, "UIPanelCloseButton")
+        close:SetPoint("TOPRIGHT", -4, -4)
+        theme.AddTitle(header, "Gesuchte Rezepte")
+        wishScroll = CreateFrame("ScrollFrame", nil, wishWindow, "UIPanelScrollFrameTemplate")
+        wishScroll:SetPoint("TOPLEFT", 16, -58)
+        wishScroll:SetPoint("BOTTOMRIGHT", -37, 16)
+        wishBody = CreateFrame("Frame", nil, wishScroll)
+        wishBody:SetSize(421, 1)
+        wishScroll:SetScrollChild(wishBody)
+        wishEmpty = wishWindow:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        wishEmpty:SetPoint("TOPLEFT", 16, -58)
+        addon.BindText(wishEmpty, "SetText", "Noch keine Vormerkungen in deiner Gilde.")
+        addon.OnLanguageChanged(addon.RefreshRecipeWishes)
+    end
+    wishWindow:Show()
+    theme.Refresh()
+    addon.guild.Refresh()
+    addon.RefreshRecipeWishes()
 end
 
 local report, results, resultBody, bankStatus

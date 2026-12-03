@@ -217,7 +217,6 @@ local function divider(y)
 end
 local summaryDivider = divider(-272)
 local materialDivider = divider(-342)
-local goalDivider = divider(-506)
 local craftDivider = divider(-541)
 
 local mode, listStart, selected = "craft", 1, nil
@@ -226,8 +225,7 @@ local learnedProfessions = {}
 local catalogView = false
 local cachedView = false
 local craftable, missing = {}, {}
-local trainerGoals, customGoals = {}, {}
-local displayedTier, displayedSkillCap
+local trainerGoals = {}
 local difficulty = Enum.TradeskillRelativeDifficulty
 local skillChances = {
     [difficulty.Optimal] = { rank = 3, text = "Orange · hoch", color = {1, 0.55, 0.20} },
@@ -241,6 +239,7 @@ local VISIBLE_ROWS = 8
 local ROW_HEIGHT = 44
 local ROW_GAP = 1
 local loadProfession, render, craftSelected, ownProfessionIsOpen, craftingTransaction, availableCount
+local requestLiveProfession
 local selectedTier, defaultTier
 
 local function activeSkillTier()
@@ -290,32 +289,35 @@ skillRange:SetupMenu(function(_, root)
 end)
 local contrast = false
 local activeMember
-local goalExpanded = false
-local goalToggle = button("+ Eigenes Skillziel", 185, 423, -512, function()
-    goalExpanded = not goalExpanded
-    render()
+local openPlannedRecipe
+local plannerButton = CreateFrame("DropdownButton", nil, window, "WowStyle1DropdownTemplate")
+plannerButton:SetPoint("TOPLEFT", 575, -132)
+plannerButton:SetWidth(109)
+addon.BindText(plannerButton, "SetDefaultText", "Planer")
+local function showLevelPlanner()
+    local profession = loadedProfession
+    addon.planner.Show(function()
+        if loadedProfession ~= profession or catalogView then return end
+        local entry
+        for _, candidate in ipairs(craftable) do
+            if candidate.id == selected then entry = candidate; break end
+        end
+        entry = entry or craftable[1]
+        if entry then
+            return profession, entry.currentSkill, entry.skillCap, craftable,
+                trainerGoals[profession] and trainerGoals[profession].rank
+        end
+    end, function(id, amount)
+        if loadedProfession ~= profession then return false end
+        return openPlannedRecipe(profession, id, amount)
+    end)
+end
+plannerButton:SetupMenu(function(_, root)
+    local level = root:CreateButton(T("Levelplaner"), showLevelPlanner)
+    level:SetEnabled(not not plannerButton.canLevel)
+    root:CreateButton(T("Profitplaner"), addon.planner.ShowProfit)
 end)
-local goalInput = CreateFrame("EditBox", nil, window, "InputBoxTemplate")
-goalInput:SetPoint("TOPLEFT", 617, -513)
-goalInput:SetSize(80, 25)
-goalInput:SetAutoFocus(false)
-goalInput:SetNumeric(true)
-goalInput:SetMaxLetters(4)
-goalInput:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-goalInput:SetScript("OnEnterPressed", function(self)
-    if not displayedTier then return end
-    local value = self:GetNumber()
-    customGoals[displayedTier] = value > 0 and value or nil
-    self:ClearFocus()
-    render()
-end)
-addNumberArrows(goalInput, function() return displayedSkillCap or 9999 end,
-    goalInput:GetScript("OnEnterPressed"))
-local goalEstimateText = label(window, "GameFontHighlightSmall", 703, -522, 91)
-goalEstimateText:SetJustifyH("RIGHT")
 local professionButtons = {}
-local pendingProfession, ownRecipeScan
-local stopOwnRecipeScan
 local function setIcon(control)
     local icon = control:CreateTexture(nil, "ARTWORK")
     icon:SetPoint("LEFT", 5, 0)
@@ -339,6 +341,7 @@ for slot, id in ipairs(professionOrder) do
     local control = button("", 63, 22 + (slot - 1) * 65, -53, function(self)
         if mode == "guild" or not learnedProfessions[self.professionID] then mode = "craft" end
         loadProfession(self.professionID)
+        if mode == "craft" then requestLiveProfession() end
     end)
     control.professionID = id
     control.icon = setIcon(control)
@@ -400,7 +403,7 @@ listScroll:SetScript("OnValueChanged", function(_, value)
     render()
 end)
 local craftAmount = CreateFrame("EditBox", nil, window, "InputBoxTemplate")
-craftAmount:SetPoint("TOPLEFT", 489, -557)
+craftAmount:SetPoint("TOPLEFT", 489, -550)
 craftAmount:SetSize(94, 27)
 craftAmount:SetAutoFocus(false)
 craftAmount:SetNumeric(true)
@@ -409,7 +412,22 @@ craftAmount:SetNumber(1)
 craftAmount:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 craftAmount:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 addNumberArrows(craftAmount, function() return 9999 end)
-local craftButton = button("Herstellen", 174, 618, -557, function() craftSelected() end)
+openPlannedRecipe = function(profession, id, amount, keepSession)
+    for index, entry in ipairs(craftable) do
+        if entry.id == id then
+            mode = "craft"
+            selectedTier = false
+            search:SetText("")
+            listStart, selected = index, id
+            render()
+            craftAmount:SetNumber(amount)
+            if cachedView and not keepSession then requestLiveProfession() end
+            return true
+        end
+    end
+    return false
+end
+local craftButton = button("Herstellen", 174, 618, -550, function() craftSelected() end)
 craftButton:SetMotionScriptsWhileDisabled(true)
 craftButton:SetScript("OnEnter", function(self)
     if self:IsEnabled() or not self.disabledReason then return end
@@ -420,29 +438,111 @@ end)
 craftButton:SetScript("OnLeave", function(self)
     if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
 end)
-local craftHint = label(window, "GameFontHighlightSmall", 423, -567, 65)
+local craftHint = label(window, "GameFontHighlightSmall", 423, -560, 65)
 addon.BindText(craftHint, "SetText", "Anzahl Herstellungen")
 local craftEntryID
 local enchantTargetGUID
 local enchantTarget = CreateFrame("DropdownButton", nil, window, "WowStyle1DropdownTemplate")
-enchantTarget:SetPoint("TOPLEFT", 423, -557)
-enchantTarget:SetWidth(175)
-addon.BindText(enchantTarget, "SetDefaultText", "Zielgegenstand auswählen")
+enchantTarget:SetPoint("TOPLEFT", 454, -550)
+enchantTarget:SetWidth(154)
+addon.BindText(enchantTarget, "SetDefaultText", "Ziel auswählen")
 enchantTarget:Hide()
-local guildLookup = button("Mitglieder aktualisieren", 162, 416, -546, function() addon.guild.Refresh(); render() end)
-local guildStock = button("Taschen und Bank prüfen", 191, 416, -582, function() addon.ShowRecipeStock() end)
-local whisper = button("Anflüstern", 92, 584, -546, function()
-    if not activeMember then return end
-    local members = addon.guild.GetMembers()
-    for _, member in ipairs(members) do
-        if member.id == activeMember.id and member.online then
-            ChatFrameUtil.SendTell(member.name)
+do
+    local preview = CreateFrame("Frame", nil, window)
+    preview:SetPoint("TOPLEFT", 423, -550)
+    preview:SetSize(26, 26)
+    preview:EnableMouse(true)
+    preview.icon = preview:CreateTexture(nil, "ARTWORK")
+    preview.icon:SetAllPoints()
+    preview:Hide()
+    preview:SetScript("OnEnter", function(self)
+        local location = enchantTargetGUID and C_Item.GetItemLocation(enchantTargetGUID)
+        if not location or not location:IsValid() then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        if location:IsEquipmentSlot() then
+            GameTooltip:SetInventoryItem("player", location:GetEquipmentSlot())
+        else
+            local bag, slot = location:GetBagAndSlot()
+            GameTooltip:SetBagItem(bag, slot)
+        end
+        GameTooltip:Show()
+    end)
+    local function hideTooltip(self)
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end
+    preview:SetScript("OnLeave", hideTooltip)
+    preview:SetScript("OnHide", hideTooltip)
+    enchantTarget.RefreshPreview = function()
+        local location = enchantTargetGUID and C_Item.GetItemLocation(enchantTargetGUID)
+        local valid = location and location:IsValid()
+        local link = valid and C_Item.GetItemLink(location)
+        local itemID = link and not (issecretvalue and issecretvalue(link)) and tonumber(link:match("item:(%d+)"))
+        preview.icon:SetTexture(itemID and C_Item.GetItemIconByID(itemID) or 134400)
+        preview:SetShown(not not valid)
+    end
+end
+do
+    -- A real click casts the profession spell through WoW's secure handler.
+    local action = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate,SecureHandlerStateTemplate")
+    action:SetFrameStrata(window:GetFrameStrata())
+    action:SetFrameLevel(enchantTarget:GetFrameLevel() + 10)
+    action:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
+    action:SetAttribute("type", "spell")
+    action:SetAttribute("spell", C_Spell.GetSpellName(7411) or 7411)
+    action:SetAttribute("_onstate-combat", [[
+        if newstate == "combat" then self:Hide() end
+    ]])
+    action:Hide()
+    RegisterStateDriver(action, "combat", "[combat] combat; peace")
+    action:SetScript("PreClick", function()
+        enchantTarget.requestedAt = GetTime()
+        enchantTarget.requestedSkill = 333
+        enchantTarget.openMenuRequest = { recipe = selected, expires = GetTime() + 6 }
+    end)
+    action:SetScript("PostClick", function()
+        if enchantTarget.ConcealNativePanel then enchantTarget.ConcealNativePanel() end
+        C_Timer.After(0, function()
+            if enchantTarget.ConcealNativePanel then enchantTarget.ConcealNativePanel() end
+            if window:IsShown() then window:Raise() end
+        end)
+    end)
+    local oldLeft, oldBottom, oldWidth, oldHeight
+    local function syncAction()
+        if InCombatLockdown() then return end
+        if not enchantTarget:IsVisible() or not enchantTarget.loadProfession then
+            action:Hide()
             return
         end
+        local left, bottom, width, height = enchantTarget:GetRect()
+        if not left then return end
+        local scale = enchantTarget:GetEffectiveScale() / UIParent:GetEffectiveScale()
+        left, bottom, width, height = left * scale, bottom * scale, width * scale, height * scale
+        if left ~= oldLeft or bottom ~= oldBottom or width ~= oldWidth or height ~= oldHeight then
+            action:ClearAllPoints()
+            action:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom)
+            action:SetSize(width, height)
+            oldLeft, oldBottom, oldWidth, oldHeight = left, bottom, width, height
+        end
+        if not action:IsShown() then action:Show() end
     end
+    enchantTarget:HookScript("OnUpdate", syncAction)
+    enchantTarget:HookScript("OnShow", syncAction)
+    enchantTarget:HookScript("OnHide", syncAction)
+end
+local guildLookup = button("Mitglieder aktualisieren", 162, 416, -546, function() addon.guild.Refresh(); render() end)
+local guildStock = button("Taschen und Bank prüfen", 191, 416, -582, function() addon.ShowRecipeStock() end)
+local guildWishList = button("Gesuchte Rezepte", 180, 613, -582, function() addon.ShowRecipeWishes() end)
+local guildOrders = button("Herstellungsanfragen", 197, 595, -546, addon.orders.Show)
+local requestCraft = button("Bei Gilde anfragen", 174, 618, -585, function(self)
+    if self.recipeID then addon.orders.Compose(self.recipeID, self.profession, self.outputID) end
 end)
-local guildRecipes = button("Rezepte laden", 114, 680, -546, function()
-    if activeMember then addon.guild.RequestRecipes(activeMember) end
+requestCraft:SetHeight(22)
+local recipeWish = button("Rezept vormerken", 190, 416, -582, function(self)
+    if not self.recipeID then return end
+    local _, limit = addon.guild.SetRecipeWanted(self.recipeID, not addon.guild.IsRecipeWanted(self.recipeID))
+    if limit then
+        UIErrorsFrame:AddMessage(T("Du kannst bis zu %d Rezepte vormerken."):format(limit), 1, 0.82, 0.32)
+    end
 end)
 local guildProfession = CreateFrame("DropdownButton", nil, window, "WowStyle1DropdownTemplate")
 guildProfession:SetPoint("TOPLEFT", 423, -355)
@@ -463,7 +563,7 @@ local materialTitle = label(window, "GameFontNormal", 423, -352, 369)
 materialTitle:SetShadowColor(0.95, 0.72, 0.21, 0.85)
 materialTitle:SetShadowOffset(0.65, 0)
 local materialScroll = CreateFrame("ScrollFrame", nil, window, "UIPanelScrollFrameTemplate")
-local MATERIAL_VIEW_HEIGHT, MATERIAL_ROW_HEIGHT = 112, 28
+local MATERIAL_VIEW_HEIGHT, MATERIAL_ROW_HEIGHT = 147, 31
 materialScroll:SetPoint("TOPLEFT", 423, -390)
 materialScroll:SetSize(355, MATERIAL_VIEW_HEIGHT)
 local requiredHeader = label(window, "GameFontNormalSmall", 646, -373, 63)
@@ -478,6 +578,9 @@ materialScroll:SetScrollChild(materialBody)
 local materialText = label(materialBody, "GameFontHighlightSmall", 0, 0, 340)
 materialText:SetJustifyV("TOP")
 local materialRows = {}
+local auctionTotal = label(window, "GameFontHighlightSmall", 423, -373, 215)
+local auctionScan = button("Preise erfassen", 133, 659, -344, addon.auctionPrices.Scan)
+auctionScan:SetHeight(22)
 local guildCrafters = label(window, "GameFontHighlight", 423, -516, 355)
 guildCrafters:SetJustifyV("TOP")
 guildCrafters:SetWordWrap(true)
@@ -509,11 +612,11 @@ local function switchMode(newMode)
     render()
 end
 
-local craftTab = button("Herstellen & Leveln", 170, 21, -132, function() switchMode("craft") end)
+local craftTab = button("Herstellen", 170, 21, -132, function() switchMode("craft") end)
 local missingTab = button("Fehlende Rezepte", 158, 194, -132, function() switchMode("missing") end)
 local guildTab = button("Gilde", 88, 355, -132, function() switchMode("guild") end)
 button("Cooldowns", 122, 446, -132, addon.cooldowns.ToggleWindow)
-local disenchant = button("Entzaubern", 140, 580, -132)
+local disenchant = button("Entzaubern", 108, 690, -132)
 disenchant:Hide()
 do
     -- Keep the protected action independent of the movable add-on window.
@@ -585,6 +688,7 @@ for index = 1, VISIBLE_ROWS do
         if not self.entry then return end
         selected = self.entry.id
         render()
+        if mode == "craft" then requestLiveProfession() end
     end)
     row:EnableMouseWheel(true)
     row:SetScript("OnMouseWheel", scrollRecipes)
@@ -600,21 +704,6 @@ for index = 1, VISIBLE_ROWS do
         if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end)
     rows[index] = row
-end
-
-local function goalEstimate(entry)
-    if not entry.skill then return nil end
-    local trainer = entry.tier and trainerGoals[entry.tier]
-    local custom = entry.tier and customGoals[entry.tier]
-    local target = custom or (trainer and trainer.rank)
-    local cap = entry.skillCap
-    if not target or not entry.currentSkill or target <= entry.currentSkill or (cap and cap > 0 and target > cap) then
-        return target, nil, trainer, custom
-    end
-    if entry.skillPoints <= 0 or (entry.trivial and entry.trivial > entry.currentSkill and target > entry.trivial) then
-        return target, nil, trainer, custom
-    end
-    return target, math.ceil((target - entry.currentSkill) / entry.skillPoints), trainer, custom
 end
 
 local requestedItemData = {}
@@ -659,6 +748,18 @@ local function recipeOutput(entry)
     }
 end
 
+local function openOrderRecipe(order)
+    for _, entry in ipairs(craftable) do
+        if entry.id == order.recipe then
+            local output = recipeOutput(entry)
+            local perCraft = output.schema and output.schema.quantityMin
+            if not perCraft or perCraft < 1 then return false end
+            return openPlannedRecipe(order.profession, order.recipe, math.ceil(order.amount / perCraft), true)
+        end
+    end
+    return false
+end
+
 local function describeMaterials(entry, schematic)
     local slots = schematic and schematic.reagentSlotSchematics
     if not slots or #slots == 0 then
@@ -678,7 +779,6 @@ local function describeMaterials(entry, schematic)
             return T("WoW stellt für dieses Rezept gerade keine Materialdaten bereit.")
         end
     end
-    local _, neededToGoal = goalEstimate(entry)
     local lines, rows, inventory = {}, {}, {}
     for _, slot in ipairs(slots) do
         if slot.required then
@@ -707,18 +807,18 @@ local function describeMaterials(entry, schematic)
             for name in pairs(names) do alternatives[#alternatives + 1] = name end
             table.sort(alternatives)
             if slot.quantityRequired and #alternatives > 0 then
-                local required = slot.quantityRequired * (neededToGoal or 1)
+                local required = slot.quantityRequired
+                local itemID = next(counted)
+                if (itemID and next(counted, itemID)) or next(currencies) then itemID = nil end
                 rows[#rows + 1] = {
                     icon = names[alternatives[1]],
                     name = table.concat(alternatives, " / "),
                     required = slot.quantityRequired,
                     owned = total,
+                    itemID = itemID,
                 }
                 lines[#lines + 1] = (T("%s\n%d je Craft · %d in Taschen · %d fehlt")):format(
                     table.concat(alternatives, " / "), slot.quantityRequired, total, math.max(0, required - total))
-                if neededToGoal then
-                    lines[#lines] = lines[#lines] .. (T(" · %d fürs Ziel")):format(required)
-                end
             else
                 lines[#lines + 1] = T("Zusätzliche Pflichtmaterialien stehen im WoW-Rezept.")
                 rows[#rows + 1] = { name = lines[#lines] }
@@ -734,16 +834,22 @@ local function setExtraDetails(title, text, materials)
     materialScroll:SetShown(title ~= nil)
     materialText:SetText(text or "")
     local hasRows = materials and #materials > 0
+    auctionScan:SetShown(not not (hasRows and addon.auctionPrices.CanScan()))
+    auctionScan:SetEnabled(not addon.auctionPrices.IsScanning())
+    auctionTotal:SetShown(not not hasRows)
+    local amount = mode == "craft" and not catalogView and math.max(1, craftAmount:GetNumber()) or 1
+    local subtotal, priced, incomplete, missing = 0, false, false, false
+    local used = {}
     requiredHeader:SetShown(not not hasRows)
     ownedHeader:SetShown(not not hasRows)
     materialText:SetShown(not hasRows)
+    local rowOffset = 0
     for index = 1, math.max(#materialRows, hasRows and #materials or 0) do
         local material = materials and materials[index]
         local row = materialRows[index]
         if material and not row then
             row = CreateFrame("Frame", nil, materialBody)
-            row:SetSize(350, MATERIAL_ROW_HEIGHT)
-            row:SetPoint("TOPLEFT", 0, -(index - 1) * MATERIAL_ROW_HEIGHT)
+            row:SetWidth(350)
             row.icon = row:CreateTexture(nil, "ARTWORK")
             row.icon:SetPoint("LEFT")
             row.icon:SetSize(23, 23)
@@ -753,6 +859,7 @@ local function setExtraDetails(title, text, materials)
             row.required:SetJustifyH("RIGHT")
             row.owned = label(row, "GameFontHighlight", 292, -7, 58)
             row.owned:SetJustifyH("RIGHT")
+            row.price = label(row, "GameFontHighlightSmall", 30, -16, 320)
             materialRows[index] = row
         end
         row:SetShown(material ~= nil)
@@ -761,10 +868,41 @@ local function setExtraDetails(title, text, materials)
             row.required:SetText(material.required or "")
             row.owned:SetText(material.owned or "")
             row.icon:SetTexture(material.icon)
+            local id = material.itemID
+            local owned = material.owned or 0
+            if id then owned = math.max(0, owned - (used[id] or 0)) end
+            local required = (material.required or 0) * amount
+            if id then used[id] = (used[id] or 0) + math.min(owned, required) end
+            local lack = math.max(0, required - owned)
+            local record = id and addon.auctionPrices.Get(id)
+            if record then
+                local line = T("Je Stück: %s"):format(addon.auctionPrices.Money(record.price))
+                if lack > 0 then
+                    subtotal, priced = subtotal + record.price * lack, true
+                end
+                row.price:SetText(line .. " · " .. date(T("%d.%m %H:%M"), record.stamp))
+            else
+                row.price:SetText(lack > 0 and T("Kein Preis") or "")
+            end
+            local nameHeight = math.ceil(row.name:GetStringHeight())
+            local priceHeight = row.price:GetText() ~= "" and math.ceil(row.price:GetStringHeight()) or 0
+            local rowHeight = math.max(MATERIAL_ROW_HEIGHT, nameHeight + priceHeight + 9)
+            row.price:ClearAllPoints()
+            row.price:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", 0, -rowOffset)
+            row:SetHeight(rowHeight)
+            rowOffset = rowOffset + rowHeight
+            missing = missing or lack > 0
+            incomplete = incomplete or (not record and lack > 0) or not material.required
         end
     end
+    auctionTotal:SetText(priced and T(incomplete and "Teilsumme: %s" or "Einkauf ca. %s"):format(addon.auctionPrices.Money(subtotal))
+        or addon.auctionPrices.IsScanning() and T("Erfasse Auktionspreise …")
+        or T(addon.auctionPrices.ScanStatus())
+        or (missing or incomplete) and T("Keine Auktionspreise") or "")
     local height = materialScroll:GetHeight()
-    materialBody:SetHeight(hasRows and math.max(height, #materials * MATERIAL_ROW_HEIGHT)
+    materialBody:SetHeight(hasRows and math.max(height, rowOffset)
         or math.max(height, materialText:GetStringHeight() + 8))
     materialScroll:SetVerticalScroll(0)
 end
@@ -884,7 +1022,18 @@ local function showDetails(entry, output, guildKnown)
     local liveSession = active and active.professionID == loadedProfession
     local liveInfo = liveSession and trade.GetRecipeInfo(entry.id)
     local liveCount = liveInfo and liveInfo.learned and availableCount(liveInfo)
-    materialScroll:SetHeight(canCraft and MATERIAL_VIEW_HEIGHT or (mode == "guild" and 148 or 196))
+    local canWish = entry and (mode == "missing" or catalogView and not learnedProfessions[loadedProfession])
+        and mode ~= "guild" and IsInGuild() and addon.guild.CanShare()
+    recipeWish.recipeID = canWish and entry.id or nil
+    recipeWish:SetShown(not not canWish)
+    local canRequest = entry and mode ~= "guild" and loadedProfession and addon.guild.OrderContext()
+    requestCraft.recipeID = canRequest and entry.id or nil
+    requestCraft.profession = canRequest and loadedProfession or nil
+    requestCraft:SetShown(not not canRequest)
+    if canWish then
+        recipeWish:SetText(addon.guild.IsRecipeWanted(entry.id) and T("Vormerkung entfernen") or T("Rezept vormerken"))
+    end
+    materialScroll:SetHeight(canCraft and MATERIAL_VIEW_HEIGHT or (mode == "guild" and 148 or (canWish or canRequest) and 180 or 196))
     detailTitle:SetText(entry and entry.name or "")
     output = output or (entry and mode ~= "guild" and recipeOutput(entry))
     local texture = output and output.icon
@@ -893,6 +1042,7 @@ local function showDetails(entry, output, guildKnown)
         schema, outputID, outputLink = output.schema, output.id, output.link
         detailIcon:SetTexture(texture)
     end
+    requestCraft.outputID = outputID
     if not detailPreview.entry or not entry or detailPreview.entry.id ~= entry.id or detailPreview.outputLink ~= outputLink then
         detailPreview:closeTooltip()
     end
@@ -953,22 +1103,12 @@ local function showDetails(entry, output, guildKnown)
     detailValues:SetText(values)
     summaryDivider:SetShown(not not texture)
     materialDivider:SetShown(entry ~= nil)
-    displayedTier = mode == "craft" and entry and entry.currentSkill and entry.tier or nil
-    displayedSkillCap = displayedTier and entry.skillCap or nil
-    goalToggle:SetShown(displayedTier ~= nil)
-    goalToggle:SetText(goalExpanded and T("− Eigenes Skillziel") or T("+ Eigenes Skillziel"))
-    goalDivider:SetShown(displayedTier ~= nil)
-    goalInput:SetShown(displayedTier ~= nil and goalExpanded)
-    goalEstimateText:SetShown(displayedTier ~= nil and goalExpanded)
-    local target, estimate
-    if displayedTier then target, estimate = goalEstimate(entry) end
-    goalEstimateText:SetText(estimate and (T("ca. %d× nötig")):format(estimate) or (target and T("Keine Schätzung") or ""))
-    if not goalInput:HasFocus() then
-        goalInput:SetText(target and tostring(target) or "")
-    end
-    local showTarget = liveInfo and liveInfo.learned and (entry.isEnchant or liveInfo.isEnchantingRecipe)
+    plannerButton.canLevel = mode == "craft" and entry ~= nil and entry.currentSkill ~= nil
+    local showTarget = showCraft and (entry.isEnchant or (liveInfo and liveInfo.isEnchantingRecipe)
+        or (schema and schema.recipeType == Enum.TradeskillRecipeType.Enchant))
+    local canChooseTarget = showTarget and liveInfo and liveInfo.learned
         and trade.GetEnchantItems and trade.CraftEnchant and trade.IsEnchantTargetValid
-    if craftEntryID ~= (showCraft and entry.id or nil) or not showTarget then
+    if craftEntryID ~= (showCraft and entry.id or nil) or not canChooseTarget then
         enchantTargetGUID = nil
     end
     if showCraft and craftEntryID ~= entry.id then craftAmount:SetNumber(1) end
@@ -976,13 +1116,32 @@ local function showDetails(entry, output, guildKnown)
     craftDivider:SetShown(showCraft)
     craftButton:SetShown(showCraft)
     craftButton:SetText(showTarget and T("Verzaubern") or T("Herstellen"))
+    enchantTarget.loadProfession = showTarget and cachedView
     enchantTarget:SetShown(not not showTarget)
+    enchantTarget.RefreshPreview()
     if showTarget then enchantTarget:GenerateMenu() end
+    local request = enchantTarget.openMenuRequest
+    if request and (not showTarget or request.recipe ~= entry.id or GetTime() > request.expires) then
+        enchantTarget.openMenuRequest = nil
+    elseif request and canChooseTarget then
+        enchantTarget.openMenuRequest = nil
+        C_Timer.After(0, function()
+            if selected ~= request.recipe or not enchantTarget:IsVisible() or enchantTarget.loadProfession
+                or InCombatLockdown() then return end
+            if enchantTarget.OpenMenu then
+                if not enchantTarget:IsMenuOpen() then enchantTarget:OpenMenu() end
+            else
+                enchantTarget:Click()
+            end
+        end)
+    end
     craftAmount:SetShown(showCraft and not showTarget)
     craftHint:SetShown(showCraft and not showTarget)
-    craftButton:SetEnabled(showCraft and (not liveSession
-        or (liveCount and (showTarget and enchantTargetGUID ~= nil or not entry.isEnchant and liveCount > 0)) or false))
-    craftButton.disabledReason = showTarget and T("Zielgegenstand auswählen")
+    craftButton:SetEnabled(not not (showCraft and ((showTarget and canChooseTarget and enchantTargetGUID ~= nil)
+        or (not showTarget and liveSession and liveCount and liveCount > 0))))
+    craftButton.disabledReason = showTarget and T(canChooseTarget and "Zielgegenstand auswählen"
+        or "Zielgegenstand auswählen")
+        or (not liveSession and T("Wähle das Rezept in TGC aus, um die Berufsdaten zu laden."))
         or T("Diese Menge ist gerade nicht herstellbar. Prüfe Vorrat und Voraussetzungen.")
     craftHint:SetText(cachedView and T("Gespeichert") or T("Menge:"))
     activeMember = mode == "guild" and entry or nil
@@ -991,11 +1150,9 @@ local function showDetails(entry, output, guildKnown)
     if hasGuildRecipes then guildProfession:GenerateMenu() end
     guildRecipeSearch:SetShown(not not hasGuildRecipes)
     guildStock:SetShown(mode == "guild")
-    guildRecipes:SetShown(activeMember ~= nil)
-    guildRecipes:SetEnabled(activeMember ~= nil and activeMember.online)
+    guildWishList:SetShown(mode == "guild")
+    guildOrders:SetShown(mode == "guild")
     guildLookup:SetShown(mode == "guild")
-    whisper:SetShown(activeMember ~= nil)
-    whisper:SetEnabled(activeMember ~= nil and activeMember.online)
     local useSpeech = addon.GetSettings().readAloud
     speak:SetShown(not not useSpeech)
     speak:SetEnabled(entry ~= nil)
@@ -1180,7 +1337,7 @@ render = function()
     theme.PaintButton(missingTab, mode == "missing", contrast)
     theme.PaintButton(guildTab, mode == "guild", contrast)
     craftTab:SetEnabled(mode ~= "craft")
-    craftTab:SetText(catalogView and T("Rezeptkatalog") or T("Herstellen & Leveln"))
+    craftTab:SetText(catalogView and T("Rezeptkatalog") or T("Herstellen"))
     missingTab:SetEnabled(mode ~= "missing" and not catalogView)
     guildTab:SetEnabled(mode ~= "guild")
     disenchant:SetShown(mode ~= "guild" and requestedProfession == 333 and not not learnedProfessions[333])
@@ -1235,6 +1392,52 @@ availableCount = function(info)
     return count
 end
 
+local function restoreEnchantingPanel(closePanel)
+    local saved = enchantTarget.nativePanel
+    if not saved then return end
+    if closePanel then saved.closePending = true end
+    if InCombatLockdown() then return end
+    local panel = saved.panel
+    enchantTarget.nativePanel = nil
+    if saved.closePending and panel:IsShown() then
+        if HideUIPanel then HideUIPanel(panel) end
+        if panel:IsShown() then panel:Hide() end
+        if panel:IsShown() then
+            enchantTarget.nativePanel = saved
+            return
+        end
+    end
+    panel:ClearAllPoints()
+    for _, point in ipairs(saved.points) do panel:SetPoint(unpack(point)) end
+    panel:SetClampedToScreen(saved.clamped)
+    panel:SetAlpha(saved.alpha)
+end
+
+local function concealEnchantingPanel()
+    local requestedAt = enchantTarget.requestedAt
+    local panel = ProfessionsFrame
+    if not requestedAt or not panel or enchantTarget.nativePanel or InCombatLockdown()
+        or not window:IsShown() or not panel:IsShown() then return end
+    enchantTarget.requestedAt = nil
+    if GetTime() - requestedAt > 6 then return end
+    local points = {}
+    for index = 1, panel:GetNumPoints() do points[index] = { panel:GetPoint(index) } end
+    enchantTarget.nativePanel = { panel = panel, points = points,
+        clamped = panel:IsClampedToScreen(), alpha = panel:GetAlpha(), skill = enchantTarget.requestedSkill }
+    panel:SetAlpha(0)
+    panel:SetClampedToScreen(false)
+    panel:ClearAllPoints()
+    panel:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", -100, -100)
+    window:Raise()
+end
+
+enchantTarget.ConcealNativePanel = concealEnchantingPanel
+if ShowUIPanel and hooksecurefunc then
+    hooksecurefunc("ShowUIPanel", function(panel)
+        if panel and panel == ProfessionsFrame and enchantTarget.requestedAt then concealEnchantingPanel() end
+    end)
+end
+
 ownProfessionIsOpen = function()
     return ProfessionsFrame and ProfessionsFrame:IsShown() and ProfessionsFrame.CraftingPage and ProfessionsFrame.CraftingPage:IsShown()
         and (not trade.IsTradeSkillReady or trade.IsTradeSkillReady())
@@ -1253,6 +1456,10 @@ craftingTransaction = function(info, schema)
 end
 
 enchantTarget:SetupMenu(function(_, root)
+    if cachedView then
+        root:CreateTitle(T("Zielgegenstand auswählen"))
+        return
+    end
     local info = selected and not cachedView and trade.GetRecipeInfo(selected)
     if not info or not trade.GetEnchantItems or not ProfessionsUtil or not Professions
         or not CreateProfessionsRecipeTransaction then return end
@@ -1275,6 +1482,7 @@ enchantTarget:SetupMenu(function(_, root)
                 root:CreateRadio(caption, function(id) return enchantTargetGUID == id end,
                     function(id)
                         enchantTargetGUID = id
+                        enchantTarget.RefreshPreview()
                         craftButton:Enable()
                     end, guid)
                 found = true
@@ -1284,16 +1492,44 @@ enchantTarget:SetupMenu(function(_, root)
     if not found then root:CreateTitle(T("Keine passenden Gegenstände")) end
 end)
 
+requestLiveProfession = function()
+    if InCombatLockdown() or not loadedProfession or catalogView or not learnedProfessions[loadedProfession] then return end
+    local active = ownProfessionIsOpen() and trade.GetBaseProfessionInfo()
+    if active and active.professionID == loadedProfession then return end
+    if enchantTarget.requestedSkill == loadedProfession then return end
+    if trade.IsDataSourceChanging and trade.IsDataSourceChanging() then
+        status:SetText(T("WoW lädt die Rezepte …"))
+        return
+    end
+    if not trade.OpenTradeSkill then
+        status:SetText(T("Öffne den passenden Beruf in WoW und lade die Rezeptliste erneut."))
+        return
+    end
+    local skill = loadedProfession
+    local requestedAt = GetTime()
+    enchantTarget.requestedAt, enchantTarget.requestedSkill = requestedAt, skill
+    status:SetText(T("WoW lädt die Rezepte …"))
+    local ok, opened = pcall(trade.OpenTradeSkill, skill)
+    if not ok or opened == false then
+        enchantTarget.requestedAt, enchantTarget.requestedSkill = nil, nil
+        status:SetText(T("Öffne den passenden Beruf in WoW und lade die Rezeptliste erneut."))
+    else
+        concealEnchantingPanel()
+        C_Timer.After(6, function()
+            if enchantTarget.requestedSkill ~= skill or not window:IsShown() then return end
+            if enchantTarget.requestedAt and enchantTarget.requestedAt ~= requestedAt then return end
+            enchantTarget.requestedAt, enchantTarget.requestedSkill = nil, nil
+            if loadedProfession == skill then
+                status:SetText(T("Öffne den passenden Beruf in WoW und lade die Rezeptliste erneut."))
+            end
+        end)
+    end
+end
+
 craftSelected = function()
     if InCombatLockdown() or mode ~= "craft" or not selected or catalogView or not learnedProfessions[loadedProfession] then return end
     local active = ownProfessionIsOpen() and trade.GetBaseProfessionInfo()
-    if not active or active.professionID ~= loadedProfession or (trade.IsDataSourceChanging and trade.IsDataSourceChanging()) then
-        loadProfession(loadedProfession, true)
-        if cachedView and not pendingProfession then
-            status:SetText(T("Öffne den passenden Beruf in WoW und lade die Rezeptliste erneut."))
-        end
-        return
-    end
+    if not active or active.professionID ~= loadedProfession or (trade.IsDataSourceChanging and trade.IsDataSourceChanging()) then return end
     local info = trade.GetRecipeInfo(selected)
     if not info or not info.learned then return end
     if info.isSalvageRecipe or info.isRecraft then
@@ -1392,6 +1628,8 @@ local function refresh(profession, ids)
                         skillPoints = info.canSkillUp and (info.numSkillUps or 0) or 0,
                         isEnchant = info.isEnchantingRecipe
                             or schema and schema.recipeType == Enum.TradeskillRecipeType.Enchant,
+                        outputItemID = schema and schema.outputItemID,
+                        outputQuantity = schema and schema.quantityMin,
                         search = lower(info.name .. " " .. group),
                     }
                     if count > 0 then available = available + 1 end
@@ -1464,6 +1702,7 @@ local function refreshMissingSources()
 end
 
 addon.OnGuildChanged = function()
+    addon.RefreshRecipeWishes()
     if not window:IsShown() then return end
     if mode == "guild" then
         render()
@@ -1475,6 +1714,13 @@ addon.OnGuildChanged = function()
     end
 end
 
+addon.OnRecipeWishesChanged = function()
+    if recipeWish:IsShown() then
+        recipeWish:SetText(addon.guild.IsRecipeWanted(recipeWish.recipeID) and T("Vormerkung entfernen") or T("Rezept vormerken"))
+    end
+    addon.RefreshRecipeWishes()
+end
+
 addon.OnRecipeFindsChanged = function()
     if mode ~= "guild" and catalogView and loadedProfession then
         showProfessionCatalog(loadedProfession)
@@ -1482,40 +1728,6 @@ addon.OnRecipeFindsChanged = function()
     end
     refreshMissingSources()
     if window:IsShown() and mode ~= "guild" then render() end
-end
-
-local hiddenProfessionFrame
-local function restoreProfessionFrame()
-    local state = hiddenProfessionFrame
-    if not state or InCombatLockdown() then return end
-    hiddenProfessionFrame = nil
-    local frame = state.frame
-    frame:ClearAllPoints()
-    for _, point in ipairs(state.points) do frame:SetPoint(unpack(point, 1, 5)) end
-    frame:SetClampedToScreen(state.clamped)
-    frame:SetAlpha(state.alpha)
-end
-
-local function concealProfessionFrame()
-    local frame = ProfessionsFrame
-    if not window:IsShown() or not frame or not frame:IsShown() or hiddenProfessionFrame
-        or InCombatLockdown() then return end
-    local points = {}
-    for index = 1, frame:GetNumPoints() do points[index] = { frame:GetPoint(index) } end
-    hiddenProfessionFrame = { frame = frame, points = points, clamped = frame:IsClampedToScreen(), alpha = frame:GetAlpha() }
-    -- Keep WoW's recipe session open while moving its mouse targets out of the viewport.
-    frame:SetAlpha(0)
-    frame:SetClampedToScreen(false)
-    frame:ClearAllPoints()
-    frame:SetPoint("LEFT", UIParent, "RIGHT", 100, 0)
-end
-
-local function closeConcealedProfession()
-    if not hiddenProfessionFrame or InCombatLockdown() then return end
-    if hiddenProfessionFrame.frame:IsShown() and trade.CloseTradeSkill then
-        pcall(trade.CloseTradeSkill)
-    end
-    restoreProfessionFrame()
 end
 
 local function readLiveProfession(skillLineID)
@@ -1534,13 +1746,21 @@ local function readLiveProfession(skillLineID)
     return profession, ids
 end
 
-local function loadLiveProfession(skillLineID, conceal)
+local function loadLiveProfession(skillLineID)
     local profession, ids = readLiveProfession(skillLineID)
     if not profession then return false end
-    if conceal or pendingProfession then concealProfessionFrame() end
-    pendingProfession = nil
+    if enchantTarget.requestedSkill == skillLineID then
+        concealEnchantingPanel()
+        if enchantTarget.nativePanel then enchantTarget.nativePanel.skill = skillLineID end
+        enchantTarget.requestedAt, enchantTarget.requestedSkill = nil, nil
+    end
     catalogView = false
     refresh(profession, ids)
+    local order = addon.pendingOrderRecipe
+    if order and order.profession == skillLineID then
+        addon.pendingOrderRecipe = nil
+        openOrderRecipe(order)
+    end
     return true
 end
 
@@ -1583,101 +1803,53 @@ local function showSnapshot(skillLineID)
 end
 
 loadProfession = function(skillLineID, preserveSelection)
-    if ownRecipeScan then stopOwnRecipeScan() end
+    if enchantTarget.requestedSkill ~= skillLineID then
+        enchantTarget.requestedAt, enchantTarget.requestedSkill = nil, nil
+    end
+    if addon.pendingOrderRecipe and addon.pendingOrderRecipe.profession ~= skillLineID then
+        addon.pendingOrderRecipe = nil
+    end
     if requestedProfession ~= skillLineID then selectedTier = nil end
     requestedProfession, loadedProfession = skillLineID, nil
     if not preserveSelection then listStart, selected = 1, nil end
-    pendingProfession = nil
     cachedView, catalogView, craftable, missing, trainerGoals = false, false, {}, {}, {}
     if not learnedProfessions[skillLineID] then
         showProfessionCatalog(skillLineID)
         return
     end
-    if loadLiveProfession(skillLineID, true) then return end
-
+    if loadLiveProfession(skillLineID) then return end
     showSnapshot(skillLineID)
-    if not learnedProfessions[skillLineID] or InCombatLockdown() or not trade.OpenTradeSkill then return end
-
-    local request = { id = skillLineID }
-    pendingProfession = request
-    local ok, opened = pcall(trade.OpenTradeSkill, skillLineID)
-    if not ok or opened == false then
-        pendingProfession = nil
-        return
-    end
-    concealProfessionFrame()
-    if pendingProfession == request then
-        status:SetText(T("WoW lädt die Rezepte …"))
-        C_Timer.After(3, function()
-            if pendingProfession ~= request then return end
-            if loadLiveProfession(skillLineID) then return end
-            pendingProfession = nil
-            closeConcealedProfession()
-            showSnapshot(skillLineID)
-        end)
-    end
 end
 
-stopOwnRecipeScan = function()
-    if not ownRecipeScan then return end
-    closeConcealedProfession()
-    ownRecipeScan = nil
+addon.OpenOrderRecipe = function(order)
+    window:Show()
+    if not learnedProfessions[order.profession] or InCombatLockdown() then return false end
+    if loadedProfession ~= order.profession or cachedView or catalogView then
+        addon.pendingOrderRecipe = order
+        loadProfession(order.profession, true)
+    end
+    if loadedProfession == order.profession and not catalogView and openOrderRecipe(order) then return true end
+    addon.pendingOrderRecipe = nil
+    return false
 end
 
-local function startOwnRecipeScan()
-    if ownRecipeScan or not trade.OpenTradeSkill or InCombatLockdown()
-        or (ProfessionsFrame and ProfessionsFrame:IsShown()) then return end
-    local queue = {}
-    for _, id in ipairs(professionOrder) do
-        if learnedProfessions[id] then queue[#queue + 1] = id end
+local function recordOpenProfession()
+    if not ownProfessionIsOpen() or (trade.IsDataSourceChanging and trade.IsDataSourceChanging()) then return end
+    local current = trade.GetBaseProfessionInfo()
+    if not current then return end
+    local profession, ids = readLiveProfession(current.professionID)
+    if not profession then return end
+    local learned = {}
+    for _, id in ipairs(ids) do
+        local info = trade.GetRecipeInfo(id)
+        if not info or not info.name then return end
+        if info.learned and not (info.isRecraft or info.isDummyRecipe or info.isGatheringRecipe) then
+            learned[id] = true
+            learned[info.recipeID or id] = true
+        end
     end
-    if #queue == 0 then return end
-    local scan = {}
-    ownRecipeScan = scan
-    local function scanNext(index)
-        if ownRecipeScan ~= scan then return end
-        local id = queue[index]
-        if not id or not window:IsShown() or InCombatLockdown() then
-            stopOwnRecipeScan()
-            if window:IsShown() and requestedProfession and learnedProfessions[requestedProfession]
-                and mode ~= "guild" and not InCombatLockdown() then
-                loadProfession(requestedProfession, true)
-            end
-            return
-        end
-        local ok, opened = pcall(trade.OpenTradeSkill, id)
-        if not ok or opened == false then
-            C_Timer.After(0, function() scanNext(index + 1) end)
-            return
-        end
-        concealProfessionFrame()
-        local deadline = GetTime() + 3
-        local function collect()
-            if ownRecipeScan ~= scan then return end
-            if not window:IsShown() or InCombatLockdown() then stopOwnRecipeScan(); return end
-            local profession, ids = readLiveProfession(id)
-            local learned, complete = {}, profession ~= nil
-            for _, recipeID in ipairs(ids or {}) do
-                local info = trade.GetRecipeInfo(recipeID)
-                if not info or not info.name then
-                    complete = false
-                elseif info.learned and not (info.isRecraft or info.isDummyRecipe or info.isGatheringRecipe) then
-                    learned[recipeID] = true
-                    learned[info.recipeID or recipeID] = true
-                end
-            end
-            if not complete and GetTime() < deadline then C_Timer.After(0.15, collect); return end
-            if complete then
-                addon.guild.RecordLearnedRecipes(profession, learned)
-                addon.guild.RecordProfession(profession)
-                if mode == "guild" then render() end
-            end
-            closeConcealedProfession()
-            C_Timer.After(0.10, function() scanNext(index + 1) end)
-        end
-        C_Timer.After(0.15, collect)
-    end
-    scanNext(1)
+    addon.guild.RecordLearnedRecipes(profession, learned)
+    addon.guild.RecordProfession(profession)
 end
 
 local function refreshProfessionButtons()
@@ -1722,12 +1894,7 @@ professionEvents:SetScript("OnEvent", function(_, event)
         return
     elseif event == "PLAYER_REGEN_ENABLED" then
         disenchant:Enable()
-        if not ownRecipeScan and hiddenProfessionFrame and not pendingProfession and cachedView then closeConcealedProfession() end
-    end
-    if ownRecipeScan and (event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_CLOSE"
-        or event == "TRADE_SKILL_LIST_UPDATE" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED") then
-        if event == "TRADE_SKILL_SHOW" then concealProfessionFrame() end
-        return
+        if not window:IsShown() then restoreEnchantingPanel(true) end
     end
     if event == "BAG_UPDATE_DELAYED" then
         if window:IsShown() and mode == "craft" and loadedProfession and not cachedView and not catalogView then
@@ -1736,17 +1903,11 @@ professionEvents:SetScript("OnEvent", function(_, event)
         return
     end
     if event == "TRADE_SKILL_CLOSE" then
-        if not pendingProfession then
-            if not InCombatLockdown() then restoreProfessionFrame() end
-            if loadedProfession then
-                cachedView = true
-                if window:IsShown() then render() end
-            end
+        restoreEnchantingPanel()
+        if loadedProfession then
+            cachedView = true
+            if window:IsShown() then render() end
         end
-        return
-    end
-    if event == "PLAYER_REGEN_ENABLED" and not window:IsShown() then
-        closeConcealedProfession()
         return
     end
     if event == "SKILL_LINES_CHANGED" then
@@ -1756,27 +1917,32 @@ professionEvents:SetScript("OnEvent", function(_, event)
         end
         return
     end
-    local request = pendingProfession
-    if request then
-        if event == "TRADE_SKILL_SHOW" then concealProfessionFrame() end
-        C_Timer.After(0, function()
-            if pendingProfession ~= request then return end
-            concealProfessionFrame()
-            loadLiveProfession(request.id)
-        end)
-    elseif event == "TRADE_SKILL_SHOW" and not InCombatLockdown() then
-        restoreProfessionFrame()
-    end
-    if not request and requestedProfession and window:IsShown() then
-        local id = requestedProfession
-        C_Timer.After(0, function()
-            if window:IsShown() and requestedProfession == id and not pendingProfession then
-                loadLiveProfession(id)
-            end
-        end)
+    if event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE"
+        or event == "TRADE_SKILL_DATA_SOURCE_CHANGED" then
+        if event == "TRADE_SKILL_SHOW" and enchantTarget.requestedAt then concealEnchantingPanel() end
+        if enchantTarget.nativePanel and not enchantTarget.requestedSkill and trade.GetBaseProfessionInfo then
+            local profession = trade.GetBaseProfessionInfo()
+            if profession and profession.professionID ~= enchantTarget.nativePanel.skill then restoreEnchantingPanel() end
+        end
+        if not (requestedProfession and window:IsShown() and loadLiveProfession(requestedProfession)) then
+            recordOpenProfession()
+        end
     end
 end)
 
+do
+    local queued = false
+    local function refreshPrices()
+        if queued or not window:IsShown() then return end
+        queued = true
+        C_Timer.After(0, function()
+            queued = false
+            if window:IsShown() then render() end
+        end)
+    end
+    craftAmount:SetScript("OnTextChanged", refreshPrices)
+    addon.OnAuctionPricesChanged = refreshPrices
+end
 search:SetScript("OnTextChanged", function() listStart, selected = 1, nil; render() end)
 search:SetScript("OnEditFocusGained", function() searchHint:Hide() end)
 search:SetScript("OnEditFocusLost", function() searchHint:SetShown(search:GetText() == "") end)
@@ -1798,19 +1964,20 @@ window:SetScript("OnShow", function()
     addon.ApplyAccessibility()
     addon.guild.StartAutoRecipes()
     if requestedProfession and learnedProfessions[requestedProfession] then loadLiveProfession(requestedProfession) end
-    if not pendingProfession then
-        startOwnRecipeScan()
-        if ownRecipeScan and loadedProfession and not catalogView then cachedView = true end
-    end
+    recordOpenProfession()
     render()
 end)
 
 window:SetScript("OnHide", function()
+    enchantTarget.requestedAt = nil
+    enchantTarget.requestedSkill = nil
+    enchantTarget.openMenuRequest = nil
+    restoreEnchantingPanel(true)
+    addon.planner.Hide()
+    addon.planner.HideProfit()
     addon.guild.StopAutoRecipes()
-    stopOwnRecipeScan()
-    pendingProfession = nil
+    addon.pendingOrderRecipe = nil
     if loadedProfession then cachedView = true end
-    closeConcealedProfession()
 end)
 
 do
@@ -1819,18 +1986,28 @@ do
             language = true, cardX = 220, cardY = 165 },
         { title = "Beruf auswählen", text = "Wähle oben einen Beruf. Farbige Symbole zeigen gelernte Berufe. Ausgegraute Berufe kannst du anklicken, um ihre Rezepte und Materialien nachzuschlagen.",
             x = 12, y = 49, width = 796, height = 75, cardX = 26, cardY = 201 },
-        { title = "Zwischen Ansichten wechseln", text = "Herstellen & Leveln zeigt deine gelernten Rezepte. Unter Fehlende Rezepte findest du Bezugsquellen und Drops. Bei ungelernten Berufen öffnet sich der Rezeptkatalog.",
-            x = 17, y = 128, width = 430, height = 35, cardX = 26, cardY = 204 },
+        { title = "Zwischen Ansichten wechseln", text = "Herstellen zeigt deine gelernten Rezepte. Unter Fehlende Rezepte findest du Bezugsquellen und Beutehinweise. Beim Wechsel zu einem ungelernten Beruf öffnet sich der Rezeptkatalog.",
+            x = 17, y = 128, width = 670, height = 35, cardX = 26, cardY = 204 },
         { title = "Rezepte finden",
             text = "Links siehst du die Rezepte für %s. Suche nach einem Namen oder wähle einen Skillbereich. Mit dem Mausrad oder der Scrollleiste gehst du durch die Liste.",
             noProfession = "Wähle oben einen Beruf aus, um seine Rezepte zu sehen. Auch ohne gelernten Beruf kannst du im Rezeptkatalog suchen und die Materialien nachschlagen.",
             example = true, view = "craft", x = 15, y = 165, width = 384, height = 443, cardX = 409, cardY = 215 },
         { title = "Materialien und Herstellung", text = "Rechts siehst du benötigte und vorhandene Materialien. Über das Produktbild prüfst du Werte und Effekte. Bei einem gelernten Rezept kannst du die Menge einstellen und es herstellen, wenn WoW es zulässt.",
             view = "craft", x = 406, y = 174, width = 402, height = 435, cardX = 23, cardY = 237 },
-        { title = "Eigenes Skillziel", text = "Beispiel: Dein Berufsskill ist 25 und du willst auf 35. Öffne das Skillziel, gib 35 ein und drücke Enter. Wenn das Rezept dafür geeignet ist, siehst du eine Schätzung der nötigen Herstellungen.",
-            view = "craft", x = 418, y = 507, width = 379, height = 34, cardX = 22, cardY = 246 },
+        { title = "Auktionspreise", text = "TGC speichert Preise bei Auktionshausbesuchen. Die Materialliste zeigt Stückpreise und schätzt den Einkauf für die fehlende Menge. Die letzten Preise bleiben unterwegs sichtbar.",
+            view = "craft", x = 417, y = 342, width = 376, height = 194, cardX = 22, cardY = 228 },
+        { title = "Verzauberungen prüfen", text = "Wähle das Rüstungsstück bei einer Verzauberung in TGC aus. Fahre vor dem Verzaubern über das Gegenstandssymbol, um Werte und vorhandene Verzauberungen zu prüfen.",
+            view = "craft", x = 419, y = 543, width = 378, height = 38, cardX = 25, cardY = 289 },
+        { title = "Stufen und Gewinn planen", text = "Unter Planer findest du den Levelplaner mit gespeichertem Skillziel und den Profitplaner. Der Profitplaner sortiert gelernte Rezepte nach geschätztem Gewinn vor Gebühren.",
+            view = "craft", x = 572, y = 128, width = 116, height = 35, cardX = 408, cardY = 188 },
+        { title = "Cooldowns im Blick behalten", text = "Unter Cooldowns siehst du, wann du Rezepte mit Wartezeit wieder herstellen kannst. Den Erinnerungston aktivierst du in den Add-on-Einstellungen.",
+            x = 443, y = 128, width = 126, height = 35, cardX = 408, cardY = 188 },
         { title = "Mit der Gilde teilen", text = "Im Gildenreiter siehst du Charaktere deiner Gilde, die ihre Handwerksfertigkeiten teilen. Deine eigene Freigabe kannst du in den Add-on-Einstellungen einschalten.",
             view = "guild", x = 351, y = 128, width = 95, height = 35, cardX = 410, cardY = 183 },
+        { title = "Gesuchte Rezepte", text = "Merke ungelernte Rezepte vor. Unter Gilde siehst du, wer welche Vorlage sucht. Hinweise erscheinen auch beim Looten sowie in den Tooltips in Taschen, Bank und Auktionshaus.",
+            view = "guild", x = 412, y = 578, width = 384, height = 33, cardX = 25, cardY = 278 },
+        { title = "Herstellungsanfragen", text = "Stelle am Rezept eine Gildenanfrage mit Stückzahl und Angebot. Unter Gilde übernimmt jemand den Auftrag. Bei normaler WoW-Post kann TGC Versand und Empfang automatisch zuordnen.",
+            view = "guild", x = 592, y = 542, width = 203, height = 34, cardX = 25, cardY = 274 },
         { title = "Berufskompass anpassen", text = "Öffne die WoW-Optionen und wähle unter Add-ons den Berufskompass. Dort findest du Fenstergröße, Tastenkürzel, Kontrast, Vorlesen und diese Einführung. Im HUD-Bearbeitungsmodus kannst du die Fensterecke ziehen.",
             x = 11, y = 4, width = 798, height = 41, cardX = 414, cardY = 54 },
     }

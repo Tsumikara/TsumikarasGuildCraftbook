@@ -2,15 +2,19 @@
 
 Eigenständige Ausgabe für World of Warcraft: Forever 1.60.1 (Interface 16001). Rahmen, Verzierungen und Schaltflächen werden direkt im Lua-Code gezeichnet. Schrift und Spielsymbole lädt das Add-on aus dem installierten WoW-Client.
 
-Den Ordner `TsumikarasGuildCraftbook` nach `World of Warcraft\_forever_\Interface\AddOns\` kopieren und WoW neu starten. Das Fenster öffnet sich mit `/tgc` oder über das Add-on-Menü. Eine Taste lässt sich in den Add-on-Einstellungen zuweisen. Wenn ein Beruf nur den Katalog zeigt, öffne das entsprechende WoW-Berufsfenster und entferne dort aktive Such- und Rezeptfilter.
+Den Ordner `TsumikarasGuildCraftbook` nach `World of Warcraft\_forever_\Interface\AddOns\` kopieren und WoW neu starten. Das Fenster öffnet sich mit `/tgc` oder über das Add-on-Menü. Eine Taste lässt sich in den Add-on-Einstellungen zuweisen. Wähle in TGC einen gelernten Beruf und warte, bis seine aktuellen Rezeptdaten angezeigt werden.
 
 ### Upgrade von Version 1.5.9 oder älter
 
 Der technische Add-on-Ordner heißt ab Version 1.5.10 `TsumikarasGuildCraftbook`. Schließe WoW vor dem Update und sichere den Ordner `_forever_/WTF`. Kopiere in den dortigen `SavedVariables`-Ordnern jede Datei namens `BerufskompassForever.lua` im selben Verzeichnis nach `TsumikarasGuildCraftbook.lua`, sofern die neue Datei noch nicht vorhanden ist. So übernimmt WoW deine gespeicherten Add-on-Daten. Stelle vor dem Spielstart sicher, dass in `Interface/AddOns` nur die neue Kopie aktiv ist.
 
-Für die Gildenübersicht können Mitglieder ihre Fertigkeitsstufen in den Einstellungen kontoweit freigeben. Jeder Charakter teilt mit seiner eigenen Gilde. Das Anflüstern ist direkt aus der Übersicht möglich.
+## Funktionen in Version 1.6.0
 
-Seit Version 1.2.0 umfasst diese Freigabe auch die gelernten Rezepte. Beim Öffnen des Add-ons werden die eigenen Berufe im Hintergrund eingelesen und die Rezeptlisten erreichbarer Gildenmitglieder abgefragt. Wähle im Gildenreiter einen Charakter und klicke auf **Rezepte laden**. Zum Laden brauchen beide Spieler Version 1.2.0 oder neuer und der ausgewählte Charakter muss online sein und seine Freigabe aktiviert haben. Die Berufsauswahl zeigt die Rezeptanzahl je Beruf. Bei ungelernten Berufen sind Rezepte mit einem bekannten Gildenhersteller im Katalog farbig und die Namen stehen unter den Materialien. Die Suche filtert die aktuelle Auswahl. Mit **Alle Berufe** kannst du die gesamte Rezeptliste des Charakters durchsuchen. Bereits empfangene Listen bleiben mit ihrem Erfassungsdatum für Offline-Mitglieder sichtbar.
+- Unter **Planer** findest du den Levelplaner mit gespeichertem Skillziel und den Profitplaner. Beide zeigen gespeicherte Auktionspreise. Der Profitplaner schätzt den Gewinn vor Gebühren und die Zukaufkosten für fehlende Materialien.
+- Auktionspreise werden bei geöffnetem Auktionshaus erfasst und bleiben danach im Handwerksbuch verfügbar. Die Schätzung verwendet zuletzt erfasste Angebote.
+- Im Gildenreiter werden geteilte Rezeptlisten automatisch abgefragt. Unter **Gesuchte Rezepte** siehst du die Vormerkungen deiner Gilde. In den Einstellungen kannst du die Freigabe deiner eigenen Rezeptliste aktivieren.
+- Mit **Bei Gilde anfragen** erstellst du einen Herstellungsauftrag. Gildenmitglieder können ihn übernehmen. Der Status kann anhand bestätigter WoW-Post und entnommener Anhänge automatisch aktualisiert werden. Für den Postabgleich brauchen beide Spieler die aktuelle Version.
+- Bei Verzauberungen zeigt der Tooltip am ausgewählten Gegenstand seine aktuellen Werte. Das Tutorial erklärt die neuen Funktionen auf Deutsch und Englisch.
 
 ## Rezeptdaten
 
