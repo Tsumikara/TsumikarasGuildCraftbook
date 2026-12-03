@@ -1,15 +1,41 @@
 # Changelog
 
-# Tsumikara’s Guild Craftbook 1.6.0
+## 1.6.0 – Early Access Beta
 
 Early Access Beta for World of Warcraft: Forever.
 
-- Added a Level Planner with saved skill targets, material lists and shortcuts to the selected recipe in Craft.
-- Added a profit-ranked table for learned recipes, showing estimated profit before fees and shopping costs for missing ingredients.
-- Added independent auction price tracking and cached unit prices in crafting and planning views. No Auctionator dependency.
-- Added Guild recipe wishlists with loot and inventory hints, plus crafting requests that can be claimed when the requester is offline.
-- Added automatic crafting order updates for confirmed shipments and collected WoW mail attachments.
-- Added an item preview for enchant targets, improved recipe and guild layouts, and expanded the German and English tutorial.
+### Level Planner and Profit Planner
+
+- Added a shared **Planners** menu with separate movable windows for the Level Planner and Profit Planner.
+- The Level Planner builds a step-by-step route from your current profession skill to your chosen target. It shows the recommended recipes, craft quantities and total materials. Quantities for yellow and green recipes are estimates.
+- Skill targets are saved per character and profession. Clicking a recommended recipe opens it in **Craft** with the suggested amount filled in.
+- The Level Planner material list shows required and owned quantities alongside the last recorded auction unit price.
+- The Profit Planner ranks learned recipes by estimated profit per craft before auction house fees. Its table shows the crafted item, estimated profit and the cost of buying only the missing materials. Rows distinguish between having everything on hand and an unavailable estimate.
+
+### Auction prices
+
+- Added built-in auction price collection for Forever. When you open the auction house, TGC starts collecting material prices for the recipe catalog. Individual recipe clicks and Auctionator are unnecessary.
+- The most recent recorded prices remain available after closing the auction house. Recipe materials show the unit price and when it was recorded.
+- The recipe shopping estimate uses your selected craft quantity and current stock. If only some of the missing materials have prices, the estimate is labeled as a subtotal.
+- Shortened the price labels and pulled the price line closer to the material name. Required and owned quantities are shown in their own columns.
+
+### Guild features
+
+- Added **Wanted Recipes**. You can mark unlearned recipes as wanted, see which guildmates want a recipe, and remove your own entries. TGC removes a wish automatically when it detects that you have learned the recipe.
+- Wanted recipe hints appear on matching loot and in bag, bank and auction house tooltips.
+- Added **Crafting Requests**. Create a request from a recipe, choose the quantity, and offer materials, a total gold amount or either option.
+- Guildmates can claim an open request while its requester is offline. When competing claims are synchronized, the earliest known claim wins.
+- Requests can be released or completed. An unshipped request can reopen after three confirmed offline days for its crafter, when the requester's addon next checks it.
+- TGC can match regular WoW mail to an accepted request and track partial deliveries. Confirmed shipments mark a fully sent order as **Shipped**. Collecting all requested items marks it **Completed**. Both players need the updated addon for the mail workflow.
+- Removed the separate **Whisper** and **Load Recipes** buttons. Shared recipe lists continue to refresh automatically for reachable guildmates.
+
+### Crafting, enchanting and tutorial
+
+- TGC loads live profession data when you select a learned profession or recipe. Once **Craft** is active, the first click starts crafting the selected quantity.
+- The enchanting target menu opens after the initial selection click. The selected item has its own icon and a tooltip showing its stats and current enchant.
+- Updated handling of the built-in WoW profession window when loading a profession, switching professions and closing TGC.
+- Removed the duplicate custom skill target from the recipe view. Skill targets now live in the Level Planner.
+- Expanded the German and English tutorial to cover the planners, auction prices, enchanting preview, cooldowns, recipe wishlists, crafting requests and mail tracking. Completed additional English labels for guild views and recipe sources.
 
 ## 1.5.15 – Early Access Beta
 
