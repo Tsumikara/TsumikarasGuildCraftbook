@@ -196,7 +196,7 @@ function orders.Compose(recipe, profession, output)
                 return
             end
             form:Hide()
-            orders.Show()
+            orders.Show(true)
         end)
     end
     form.recipe, form.profession, form.output = recipe, profession, output
@@ -212,29 +212,42 @@ end
 
 local scroll, body, empty, feedback
 local rows = {}
+local ownTab, guildTab
+local ownOnly = false
+
+local function selectTab(showOwn)
+    if ownOnly == showOwn then return end
+    ownOnly = showOwn
+    feedback:SetText("")
+    scroll:SetVerticalScroll(0)
+    refreshBoard()
+end
 
 local function rowAction(row, action)
     local sent = orders.Act(row.order, action)
     if sent then feedback:SetText(T("Änderung gesendet. Warte auf die Aktualisierung.")) end
 end
 
-function orders.Show()
+function orders.Show(showOwn)
     if not board then
         board = window("TsumikarasGuildCraftbookOrders", "Herstellungsanfragen", 582, 428)
-        local hint = caption(board, "Eine Anfrage erstellst du direkt beim Rezept.", 18, -52)
+        ownTab = makeButton(board, "Eigene Anfragen", 172, 18, -51, function() selectTab(true) end)
+        guildTab = makeButton(board, "Gildenanfragen", 172, 198, -51, function() selectTab(false) end)
+        local hint = caption(board, "Eine Anfrage erstellst du direkt beim Rezept.", 18, -84)
         hint:SetWidth(542)
-        feedback = caption(board, nil, 18, -72)
+        feedback = caption(board, nil, 18, -104)
         feedback:SetWidth(542)
         scroll = CreateFrame("ScrollFrame", nil, board, "UIPanelScrollFrameTemplate")
-        scroll:SetPoint("TOPLEFT", 18, -94)
+        scroll:SetPoint("TOPLEFT", 18, -126)
         scroll:SetPoint("BOTTOMRIGHT", -34, 15)
         body = CreateFrame("Frame", nil, scroll)
         body:SetSize(526, 1)
         scroll:SetScrollChild(body)
-        empty = caption(board, "Keine Herstellungsanfragen in deiner Gilde.", 18, -103)
+        empty = caption(board, nil, 18, -135)
         addon.OnLanguageChanged(redraw)
     end
     feedback:SetText("")
+    if showOwn == true then selectTab(true) end
     board:Show()
     board:Raise()
     guild.Refresh()
@@ -243,7 +256,10 @@ function orders.Show()
 end
 
 refreshBoard = function()
-    local list, own = orders.List()
+    local list, own = orders.List(ownOnly)
+    local highContrast = addon.GetSettings().highContrast
+    theme.PaintButton(ownTab, ownOnly, highContrast)
+    theme.PaintButton(guildTab, not ownOnly, highContrast)
     for index, order in ipairs(list) do
         local row = rows[index]
         if not row then
@@ -298,6 +314,8 @@ refreshBoard = function()
     for index = #list + 1, #rows do rows[index]:Hide() end
     body:SetHeight(math.max(1, #list * 86))
     scroll:UpdateScrollChildRect()
+    scroll:SetVerticalScroll(math.min(scroll:GetVerticalScroll(), scroll:GetVerticalScrollRange()))
+    empty:SetText(T(ownOnly and "Du hast keine Herstellungsanfragen erstellt." or "Keine Herstellungsanfragen von Gildenmitgliedern."))
     empty:SetShown(#list == 0)
 end
 
@@ -564,14 +582,18 @@ function orders.Receive(sender, message)
     publish(order)
 end
 
-function orders.List()
+function orders.List(ownOnly)
     local state = data()
     local result = {}
     if not state then return result end
-    for _, order in pairs(state.own) do result[#result + 1] = order end
-    for owner, list in pairs(state.remote) do
-        if guild.GetOrderMember(owner) then
-            for _, order in pairs(list) do result[#result + 1] = order end
+    if ownOnly ~= false then
+        for _, order in pairs(state.own) do result[#result + 1] = order end
+    end
+    if ownOnly ~= true then
+        for owner, list in pairs(state.remote) do
+            if guild.GetOrderMember(owner) then
+                for _, order in pairs(list) do result[#result + 1] = order end
+            end
         end
     end
     table.sort(result, function(a, b)

@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Tsumikara’s Guild Craftbook
 ## Notes: Herstellbare und fehlende Berufsrezepte für World of Warcraft: Forever
-## Version: 1.6.1
+## Version: 1.7.0
 ## Category: Professions
 ## SavedVariables: BerufskompassForeverAccount
 ## SavedVariablesPerCharacter: BerufskompassForeverCharacter

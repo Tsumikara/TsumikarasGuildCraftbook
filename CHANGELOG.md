@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.7.0 — Early Access Beta
+
+### Materials List and projects
+
+- Create named projects from **Planners → Materials List**. Add recipes with the quantity selected in **Craft**, then adjust or remove them in the project.
+- Projects are shared across your characters on the same account. Material rows show icons, required quantities, last recorded stock, and estimated auction costs for missing materials.
+- The Materials List stays open when you close the Craftbook. Drag it to any convenient spot.
+
+### Alt stock and vendors
+
+- See recorded alt stock in the Craftbook. Hover over a material icon for a breakdown by character, bags, bank, and last scan.
+- Log into each character once to record their bags. Open that character’s bank to record its contents. Projects share the same stock and do not reserve it.
+- Material tooltips show known vendors. Hold Shift to expand the list or click the material icon to open a vendor’s area on the map. A waypoint is shown where coordinates are available.
+
+### Crafting and guild requests
+
+- Learned profession buttons display your current skill and cap. The Level Planner starts from the recorded profession skill.
+- The crafting quantity’s down arrow subtracts one. At one, it jumps to the maximum craftable amount when available.
+- Crafting requests now have separate **My Requests** and **Guild Requests** tabs.
+
+### Forever recipe catalog
+
+- Updated material requirements for 191 recipes and confirmed three recipe sources following Blizzard’s Forever hotfixes.
+
 ## 1.6.1 — Early Access Beta
 
 - Updated the recipe catalog to reflect Blizzard’s latest WoW Forever hotfixes.

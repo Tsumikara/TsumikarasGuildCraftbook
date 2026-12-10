@@ -412,3 +412,383 @@ function planner.HideProfit()
     profitWindow:StopMovingOrSizing()
     profitWindow:Hide()
 end
+
+local materialWindow, materialScroll, materialBody, materialSummary
+local projectMenu, projectName
+local recipeRows, ingredientRows = {}, {}
+
+local function accountMaterials()
+    BerufskompassForeverAccount = BerufskompassForeverAccount or {}
+    local account = BerufskompassForeverAccount
+    account.materials = account.materials or { projects = {}, characters = {}, nextProject = 0 }
+    return account.materials
+end
+
+local function materialsState()
+    local settings = addon.GetSettings()
+    settings.materialList = settings.materialList or { recipes = {} }
+    return settings.materialList
+end
+
+local function activeProject()
+    local account, legacy = accountMaterials(), materialsState()
+    local guid = UnitGUID("player")
+    if guid and legacy.recipes and next(legacy.recipes) then
+        local key = "legacy:" .. guid
+        if not account.projects[key] then
+            account.projects[key] = { owner = UnitName("player"), recipes = legacy.recipes }
+        end
+        account.selected = account.selected or key
+        legacy.recipes = {}
+    end
+    local key = account.selected or "default"
+    if not account.projects[key] then account.projects[key] = { recipes = {} } end
+    return account.projects[key]
+end
+
+local function projectLabel(project)
+    return project.name or (project.owner and T("Materialliste · %s"):format(project.owner)) or T("Materialliste")
+end
+
+local function scanStock(first, last, tabs)
+    local items = {}
+    for index = first, last do
+        local bag = tabs and tabs[index] or index
+        local slots = C_Container.GetContainerNumSlots(bag) or 0
+        if (tabs or index == 0) and slots == 0 then return end
+        for slot = 1, slots do
+            local item = C_Container.GetContainerItemInfo(bag, slot)
+            if item then
+                local id, count = item.itemID, item.stackCount
+                if issecretvalue and (issecretvalue(id) or issecretvalue(count)) then return end
+                if id then items[id] = (items[id] or 0) + (count or 1) end
+            end
+        end
+    end
+    return items
+end
+
+local bankOpen, stockQueued
+local function refreshStock()
+    local guid = UnitGUID("player")
+    if not guid then return end
+    local characters = accountMaterials().characters
+    local stock = characters[guid] or {}
+    characters[guid] = stock
+    local name, realm = UnitFullName("player")
+    stock.name = name and (realm and realm ~= "" and (name .. "-" .. realm) or name) or stock.name
+    local bags = scanStock(0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4)
+    if bags then stock.bags, stock.bagsAt = bags, time() end
+    if bankOpen and C_Bank and C_Bank.CanViewBank(Enum.BankType.Character) then
+        local kind = Enum.BankType.Character
+        local tabs = C_Bank.FetchPurchasedBankTabIDs(kind)
+        if tabs and #tabs > 0 and #tabs == C_Bank.FetchNumPurchasedBankTabs(kind) then
+            local bank = scanStock(1, #tabs, tabs)
+            if bank then stock.bank, stock.bankAt = bank, time() end
+        end
+    end
+end
+
+function planner.MaterialStock(id, includeLocations)
+    local current = UnitGUID("player")
+    local total, other, locations = 0, 0, {}
+    for guid, stock in pairs(accountMaterials().characters) do
+        local bags = stock.bags and stock.bags[id] or 0
+        local bank = stock.bank and stock.bank[id] or 0
+        total = total + bags + bank
+        if guid ~= current then other = other + bags + bank end
+        if includeLocations and bags + bank > 0 then
+            locations[#locations + 1] = {
+                name = stock.name or "?", bags = bags, bank = bank,
+                bagsAt = stock.bagsAt, bankAt = stock.bankAt,
+            }
+        end
+    end
+    return total, other, locations
+end
+
+function planner.AddStockTooltip(tooltip, id)
+    local total, _, locations = planner.MaterialStock(id, true)
+    if total == 0 then return end
+    tooltip:AddLine(T("Gespeicherter Bestand: %d"):format(total), 1, 0.82, 0.32)
+    table.sort(locations, function(a, b) return a.name < b.name end)
+    for _, stock in ipairs(locations) do
+        tooltip:AddLine(stock.name, 1, 1, 1)
+        if stock.bags > 0 then
+            tooltip:AddLine(T("Taschen: %d · %s"):format(stock.bags, date(T("%d.%m %H:%M"), stock.bagsAt)), 0.8, 0.8, 0.8)
+        end
+        if stock.bank > 0 then
+            tooltip:AddLine(T("Bank: %d · %s"):format(stock.bank, date(T("%d.%m %H:%M"), stock.bankAt)), 0.8, 0.8, 0.8)
+        end
+    end
+end
+
+local stockEvents = CreateFrame("Frame")
+for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED",
+    "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_LOGOUT" }) do
+    stockEvents:RegisterEvent(event)
+end
+stockEvents:SetScript("OnEvent", function(_, event)
+    if event == "BANKFRAME_OPENED" then bankOpen = true end
+    if event == "BANKFRAME_CLOSED" then bankOpen = false end
+    if event == "PLAYER_LOGOUT" then refreshStock(); return end
+    if stockQueued then return end
+    stockQueued = true
+    C_Timer.After(0, function()
+        stockQueued = false
+        refreshStock()
+        planner.RefreshMaterials()
+    end)
+end)
+
+function planner.AddMaterials(entry, amount)
+    local schema
+    local trade = C_TradeSkillUI
+    if trade and trade.GetRecipeSchematic then
+        local ok, value = pcall(trade.GetRecipeSchematic, entry.id, false, entry.recipeLevel)
+        if ok then schema = value end
+    end
+    local reagents = reagentCosts(entry, schema)
+    if not reagents or not next(reagents) then return false end
+    local key = ("%d:%d"):format(entry.baseProfession, entry.id)
+    local saved = activeProject().recipes
+    local previous = saved[key]
+    saved[key] = { id = entry.id, name = entry.name, reagents = reagents,
+        amount = math.min(9999, math.floor(amount) + (previous and previous.amount or 0)) }
+    planner.ShowMaterials()
+    return true
+end
+
+function planner.MaterialTotals(recipes)
+    local total = {}
+    for _, recipe in pairs(recipes) do
+        for id, quantity in pairs(recipe.reagents) do
+            total[id] = (total[id] or 0) + quantity * recipe.amount
+        end
+    end
+    return total
+end
+
+local function materialLabel(parent, x, y, width, font)
+    local line = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
+    line:SetPoint("TOPLEFT", x, y)
+    line:SetWidth(width)
+    line:SetJustifyH("LEFT")
+    return line
+end
+
+function planner.RefreshMaterials()
+    if not materialWindow or not materialWindow:IsShown() then return end
+    local project = activeProject()
+    local recipes = project.recipes
+    projectMenu:SetDefaultText(projectLabel(project))
+    local keys = {}
+    for key in pairs(recipes) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b)
+        if recipes[a].name == recipes[b].name then return a < b end
+        return recipes[a].name < recipes[b].name
+    end)
+    local contrast = addon.GetSettings().highContrast
+    local offset = 0
+    for index, key in ipairs(keys) do
+        local row = recipeRows[index]
+        if not row then
+            row = CreateFrame("Frame", nil, materialBody)
+            row:SetSize(356, 28)
+            row.name = materialLabel(row, 0, -7, 218)
+            row.name:SetMaxLines(1)
+            row.amount = CreateFrame("EditBox", nil, row, "InputBoxTemplate")
+            row.amount:SetPoint("TOPLEFT", 225, -2)
+            row.amount:SetSize(42, 23)
+            row.amount:SetAutoFocus(false)
+            row.amount:SetNumeric(true)
+            row.amount:SetMaxLetters(4)
+            row.amount:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+            row.amount:SetScript("OnEscapePressed", function(self)
+                local recipe = row.project.recipes[row.key]
+                if recipe then self:SetNumber(recipe.amount) end
+                self:ClearFocus()
+            end)
+            row.amount:SetScript("OnEditFocusLost", function(self)
+                local recipe = row.project.recipes[row.key]
+                if not recipe then return end
+                recipe.amount = math.max(1, self:GetNumber())
+                planner.RefreshMaterials()
+            end)
+            row.remove = theme.CreateButton(row, "Entfernen", function()
+                row.project.recipes[row.key] = nil
+                planner.RefreshMaterials()
+            end)
+            row.remove:SetSize(78, 23)
+            row.remove:SetPoint("TOPRIGHT", 0, -2)
+            recipeRows[index] = row
+        end
+        row.key, row.project = key, project
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 0, -offset)
+        local recipe = recipes[key]
+        row.name:SetText(C_Spell.GetSpellName(recipe.id) or recipe.name)
+        if not row.amount:HasFocus() then row.amount:SetNumber(recipe.amount) end
+        theme.PaintButton(row.remove, false, contrast)
+        row:Show()
+        offset = offset + 28
+    end
+    for index = #keys + 1, #recipeRows do recipeRows[index]:Hide() end
+
+    local total = planner.MaterialTotals(recipes)
+    local ids, names = {}, {}
+    for id in pairs(total) do
+        ids[#ids + 1] = id
+        names[id] = C_Item.GetItemNameByID(id) or T("Gegenstand #%d"):format(id)
+    end
+    table.sort(ids, function(a, b)
+        if names[a] == names[b] then return a < b end
+        return names[a] < names[b]
+    end)
+    local subtotal, priced, incomplete, missing = 0, false, false, false
+    offset = offset + 10
+    for index, id in ipairs(ids) do
+        local row = ingredientRows[index]
+        if not row then
+            row = CreateFrame("Frame", nil, materialBody)
+            row:SetSize(356, 42)
+            row.background = row:CreateTexture(nil, "BACKGROUND")
+            row.background:SetPoint("TOPLEFT")
+            row.background:SetPoint("BOTTOMRIGHT", -1, 2)
+            row.icon = addon.CreateMaterialIcon(row, 26, 5)
+            row.name = materialLabel(row, 37, -4, 314, "GameFontNormal")
+            row.name:SetMaxLines(1)
+            row.details = materialLabel(row, 37, -22, 314)
+            ingredientRows[index] = row
+        end
+        local owned = planner.MaterialStock(id)
+        local needed = math.max(0, total[id] - owned)
+        local price = addon.auctionPrices.Get(id)
+        local unit = price and T("Je Stück: %s"):format(addon.auctionPrices.Money(price.price)) or T("Kein Preis")
+        if needed > 0 then
+            missing = true
+            if price then
+                subtotal, priced = subtotal + needed * price.price, true
+            else
+                incomplete = true
+            end
+        end
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 0, -offset)
+        if needed == 0 then
+            row.background:SetColorTexture(0.10, 0.26, 0.14, 0.88)
+        elseif owned == 0 then
+            row.background:SetColorTexture(0.32, 0.10, 0.10, 0.88)
+        else
+            row.background:SetColorTexture(0.33, 0.26, 0.09, 0.88)
+        end
+        row.itemID = id
+        row.icon:SetTexture(C_Item.GetItemIconByID(id) or 134400)
+        row.name:SetText(names[id])
+        row.details:SetText(T("%d benötigt · %d erfasst · %s"):format(total[id], owned, unit))
+        row:Show()
+        offset = offset + 42
+    end
+    for index = #ids + 1, #ingredientRows do ingredientRows[index]:Hide() end
+    materialBody:SetHeight(math.max(1, offset))
+    materialScroll:UpdateScrollChildRect()
+    materialScroll:SetVerticalScroll(math.min(materialScroll:GetVerticalScroll(), materialScroll:GetVerticalScrollRange()))
+    materialSummary:SetText(#keys == 0 and T("Füge Rezepte über „Zur Materialliste“ hinzu.")
+        or not missing and T("Alles vorhanden")
+        or priced and T(incomplete and "Teilsumme: %s" or "Einkauf ca. %s"):format(addon.auctionPrices.Money(subtotal))
+        or T("Keine Schätzung"))
+end
+
+function planner.ShowMaterials()
+    refreshStock()
+    if not materialWindow then
+        materialWindow = CreateFrame("Frame", "TsumikarasGuildCraftbookMaterialList", UIParent, "BackdropTemplate")
+        materialWindow:SetSize(410, 435)
+        materialWindow:SetFrameStrata("FULLSCREEN_DIALOG")
+        materialWindow:SetClampedToScreen(true)
+        materialWindow:SetMovable(true)
+        materialWindow:EnableMouse(true)
+        local saved = materialsState()
+        if saved.x and saved.y then
+            materialWindow:SetPoint("TOPLEFT", UIParent, "TOPLEFT", saved.x, saved.y)
+        else
+            materialWindow:SetPoint("LEFT", UIParent, "LEFT", 24, 0)
+        end
+        local header = theme.ApplyWindow(materialWindow)
+        header:EnableMouse(true)
+        header:RegisterForDrag("LeftButton")
+        header:SetScript("OnDragStart", function() materialWindow:StartMoving() end)
+        header:SetScript("OnDragStop", function()
+            materialWindow:StopMovingOrSizing()
+            saved.x = materialWindow:GetLeft() - UIParent:GetLeft()
+            saved.y = materialWindow:GetTop() - UIParent:GetTop()
+        end)
+        theme.AddTitle(header, "Materialliste")
+        local close = CreateFrame("Button", nil, materialWindow, "UIPanelCloseButton")
+        close:SetPoint("TOPRIGHT", -4, -4)
+        projectMenu = CreateFrame("DropdownButton", nil, materialWindow, "WowStyle1DropdownTemplate")
+        projectMenu:SetPoint("TOPLEFT", 16, -55)
+        projectMenu:SetSize(180, 25)
+        projectMenu:SetupMenu(function(_, root)
+            local account = accountMaterials()
+            local keys = {}
+            for key in pairs(account.projects) do keys[#keys + 1] = key end
+            table.sort(keys, function(a, b)
+                local left, right = projectLabel(account.projects[a]), projectLabel(account.projects[b])
+                if left == right then return a < b end
+                return left < right
+            end)
+            for _, key in ipairs(keys) do
+                root:CreateButton(projectLabel(account.projects[key]), function()
+                    account.selected = key
+                    planner.RefreshMaterials()
+                end)
+            end
+        end)
+        projectName = CreateFrame("EditBox", nil, materialWindow, "InputBoxTemplate")
+        projectName:SetPoint("LEFT", projectMenu, "RIGHT", 12, 0)
+        projectName:SetSize(112, 23)
+        projectName:SetMaxLetters(32)
+        projectName:SetAutoFocus(false)
+        projectName:SetTextInsets(4, 4, 0, 0)
+        projectName:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(T("Projektname"))
+            GameTooltip:Show()
+        end)
+        projectName:SetScript("OnLeave", function(self)
+            if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+        end)
+        local function createProject()
+            local name = projectName:GetText():match("^%s*(.-)%s*$")
+            if name == "" then return end
+            local account = accountMaterials()
+            account.nextProject = account.nextProject + 1
+            local key = tostring(account.nextProject)
+            account.projects[key] = { name = name, recipes = {} }
+            account.selected = key
+            projectName:SetText("")
+            projectName:ClearFocus()
+            planner.RefreshMaterials()
+        end
+        projectName:SetScript("OnEnterPressed", createProject)
+        projectName:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+        local newProject = theme.CreateButton(materialWindow, T("Neu"), createProject)
+        newProject:SetPoint("LEFT", projectName, "RIGHT", 7, 0)
+        newProject:SetSize(60, 25)
+        materialScroll = CreateFrame("ScrollFrame", nil, materialWindow, "UIPanelScrollFrameTemplate")
+        materialScroll:SetPoint("TOPLEFT", 16, -91)
+        materialScroll:SetPoint("BOTTOMRIGHT", -34, 47)
+        materialBody = CreateFrame("Frame", nil, materialScroll)
+        materialBody:SetSize(356, 1)
+        materialScroll:SetScrollChild(materialBody)
+        materialSummary = materialLabel(materialWindow, 16, -398, 376, "GameFontNormal")
+        addon.OnLanguageChanged(function()
+            newProject:SetText(T("Neu"))
+            planner.RefreshMaterials()
+        end)
+    end
+    materialWindow:Show()
+    materialWindow:Raise()
+    planner.RefreshMaterials()
+end

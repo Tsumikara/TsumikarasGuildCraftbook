@@ -183,7 +183,7 @@ detail:SetPoint("TOPLEFT", 423, -278)
 detail:SetWidth(180)
 detail:SetHeight(61)
 
-local function addNumberArrows(field, maxValue, onChange)
+local function addNumberArrows(field)
     field:SetTextInsets(5, 24, 0, 0)
     field:SetJustifyH("CENTER")
     for _, step in ipairs({1, -1}) do
@@ -201,8 +201,16 @@ local function addNumberArrows(field, maxValue, onChange)
             stroke:SetRotation(-step * side * math.pi / 4)
         end
         arrow:SetScript("OnClick", function()
-            field:SetNumber(math.max(1, math.min(maxValue(), field:GetNumber() + step)))
-            if onChange then onChange(field) end
+            if step < 0 then
+                local amount = field:GetNumber()
+                if amount > 1 then
+                    field:SetNumber(amount - 1)
+                elseif field.maxCrafts and field.maxCrafts > 0 then
+                    field:SetNumber(math.min(9999, field.maxCrafts))
+                end
+            else
+                field:SetNumber(math.max(1, math.min(9999, field:GetNumber() + 1)))
+            end
         end)
     end
 end
@@ -304,7 +312,9 @@ local function showLevelPlanner()
         end
         entry = entry or craftable[1]
         if entry then
-            return profession, entry.currentSkill, entry.skillCap, craftable,
+            local learned = learnedProfessions[profession]
+            return profession, (learned and learned.rank) or entry.currentSkill,
+                (learned and learned.cap) or entry.skillCap, craftable,
                 trainerGoals[profession] and trainerGoals[profession].rank
         end
     end, function(id, amount)
@@ -316,6 +326,7 @@ plannerButton:SetupMenu(function(_, root)
     local level = root:CreateButton(T("Levelplaner"), showLevelPlanner)
     level:SetEnabled(not not plannerButton.canLevel)
     root:CreateButton(T("Profitplaner"), addon.planner.ShowProfit)
+    root:CreateButton(T("Materialliste"), addon.planner.ShowMaterials)
 end)
 local professionButtons = {}
 local function setIcon(control)
@@ -349,6 +360,12 @@ for slot, id in ipairs(professionOrder) do
     control.icon:SetSize(31, 31)
     control.icon:ClearAllPoints()
     control.icon:SetPoint("TOP", 0, -5)
+    control.rankBackground = control:CreateTexture(nil, "ARTWORK")
+    control.rankBackground:SetPoint("TOP", 0, -27)
+    control.rankBackground:SetSize(49, 12)
+    control.rankBackground:SetColorTexture(0.06, 0.045, 0.025, 0.94)
+    control.rankText = control:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    control.rankText:SetPoint("CENTER", control.rankBackground)
     control.caption = control:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     control.caption:SetPoint("TOP", 0, -39)
     control.caption:SetWidth(59)
@@ -361,7 +378,11 @@ for slot, id in ipairs(professionOrder) do
     control:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:SetText(self.professionName)
-        GameTooltip:AddLine(learnedProfessions[self.professionID] and T("Gelernt") or T("Nicht gelernt · Rezeptkatalog"), 1, 1, 1)
+        local learned = learnedProfessions[self.professionID]
+        GameTooltip:AddLine(learned and T("Gelernt") or T("Nicht gelernt · Rezeptkatalog"), 1, 1, 1)
+        if learned and learned.rank and learned.cap then
+            GameTooltip:AddLine(("%d / %d"):format(learned.rank, learned.cap), 1, 0.82, 0.32)
+        end
         GameTooltip:Show()
     end)
     control:SetScript("OnLeave", function(self)
@@ -411,7 +432,7 @@ craftAmount:SetMaxLetters(4)
 craftAmount:SetNumber(1)
 craftAmount:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 craftAmount:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-addNumberArrows(craftAmount, function() return 9999 end)
+addNumberArrows(craftAmount)
 openPlannedRecipe = function(profession, id, amount, keepSession)
     for index, entry in ipairs(craftable) do
         if entry.id == id then
@@ -537,6 +558,12 @@ local requestCraft = button("Bei Gilde anfragen", 174, 618, -585, function(self)
     if self.recipeID then addon.orders.Compose(self.recipeID, self.profession, self.outputID) end
 end)
 requestCraft:SetHeight(22)
+local addMaterials = button("Zur Materialliste", 174, 423, -585, function(self)
+    if self.entry and not addon.planner.AddMaterials(self.entry, math.max(1, craftAmount:GetNumber())) then
+        UIErrorsFrame:AddMessage(T("Für dieses Rezept fehlen eindeutige Materialdaten."), 1, 0.82, 0.32)
+    end
+end)
+addMaterials:SetHeight(22)
 local recipeWish = button("Rezept vormerken", 190, 416, -582, function(self)
     if not self.recipeID then return end
     local _, limit = addon.guild.SetRecipeWanted(self.recipeID, not addon.guild.IsRecipeWanted(self.recipeID))
@@ -850,9 +877,7 @@ local function setExtraDetails(title, text, materials)
         if material and not row then
             row = CreateFrame("Frame", nil, materialBody)
             row:SetWidth(350)
-            row.icon = row:CreateTexture(nil, "ARTWORK")
-            row.icon:SetPoint("LEFT")
-            row.icon:SetSize(23, 23)
+            row.icon = addon.CreateMaterialIcon(row, 23, 0)
             row.name = label(row, "GameFontHighlightSmall", 30, -3, 187)
             row.name:SetMaxLines(2)
             row.required = label(row, "GameFontHighlight", 223, -7, 63)
@@ -869,6 +894,7 @@ local function setExtraDetails(title, text, materials)
             row.owned:SetText(material.owned or "")
             row.icon:SetTexture(material.icon)
             local id = material.itemID
+            row.itemID = id
             local owned = material.owned or 0
             if id then owned = math.max(0, owned - (used[id] or 0)) end
             local required = (material.required or 0) * amount
@@ -883,6 +909,13 @@ local function setExtraDetails(title, text, materials)
                 row.price:SetText(line .. " · " .. date(T("%d.%m %H:%M"), record.stamp))
             else
                 row.price:SetText(lack > 0 and T("Kein Preis") or "")
+            end
+            if id then
+                local _, alts = addon.planner.MaterialStock(id)
+                if alts > 0 then
+                    local priceText = row.price:GetText()
+                    row.price:SetText((priceText ~= "" and (priceText .. "\n") or "") .. T("Auf Twinks: %d"):format(alts))
+                end
             end
             local nameHeight = math.ceil(row.name:GetStringHeight())
             local priceHeight = row.price:GetText() ~= "" and math.ceil(row.price:GetStringHeight()) or 0
@@ -1022,6 +1055,7 @@ local function showDetails(entry, output, guildKnown)
     local liveSession = active and active.professionID == loadedProfession
     local liveInfo = liveSession and trade.GetRecipeInfo(entry.id)
     local liveCount = liveInfo and liveInfo.learned and availableCount(liveInfo)
+    craftAmount.maxCrafts = liveCount
     local canWish = entry and (mode == "missing" or catalogView and not learnedProfessions[loadedProfession])
         and mode ~= "guild" and IsInGuild() and addon.guild.CanShare()
     recipeWish.recipeID = canWish and entry.id or nil
@@ -1030,6 +1064,8 @@ local function showDetails(entry, output, guildKnown)
     requestCraft.recipeID = canRequest and entry.id or nil
     requestCraft.profession = canRequest and loadedProfession or nil
     requestCraft:SetShown(not not canRequest)
+    addMaterials.entry = mode == "craft" and not catalogView and entry or nil
+    addMaterials:SetShown(addMaterials.entry ~= nil)
     if canWish then
         recipeWish:SetText(addon.guild.IsRecipeWanted(entry.id) and T("Vormerkung entfernen") or T("Rezept vormerken"))
     end
@@ -1189,6 +1225,7 @@ local function recipeSource(id, knownInGuild)
     end
     if trainer then return withObservation(trainer) end
     if addon.automaticRecipes[id] then return withObservation(T("Wird mit dem Beruf automatisch gelernt.")) end
+    if id == 19435 then return withObservation(T("Questbelohnung: Sacred Cloth · Meilosh lehrt das Rezept erneut ab Schneiderei 241.")) end
     if hasDrop then return observation end
     if knownInGuild then return T("In Forever von Gildenmitgliedern gelernt.") end
 
@@ -1858,8 +1895,8 @@ local function refreshProfessionButtons()
     for slot = 1, 7 do
         local index = indices[slot]
         if index then
-            local name, icon, _, _, _, _, id = GetProfessionInfo(index)
-            if id and name then learnedProfessions[id] = { name = name, icon = icon } end
+            local name, icon, rank, cap, _, _, id = GetProfessionInfo(index)
+            if id and name then learnedProfessions[id] = { name = name, icon = icon, rank = rank, cap = cap } end
         end
     end
     for _, control in ipairs(professionButtons) do
@@ -1870,6 +1907,10 @@ local function refreshProfessionButtons()
         control.icon:SetTexture(learned and learned.icon or texture or 134400)
         control.icon:SetDesaturated(not learned)
         control.caption:SetText(wrappedProfessionNames[control.professionName] or control.professionName)
+        local hasRank = learned and learned.rank and learned.cap and learned.cap > 0
+        control.rankBackground:SetShown(not not hasRank)
+        control.rankText:SetText(hasRank and ("%d/%d"):format(learned.rank, learned.cap) or "")
+        control.rankText:SetShown(not not hasRank)
         control:Show()
     end
     if loadedProfession and not catalogView and not learnedProfessions[loadedProfession] then
@@ -1885,6 +1926,7 @@ professionEvents:RegisterEvent("TRADE_SKILL_CLOSE")
 professionEvents:RegisterEvent("TRADE_SKILL_LIST_UPDATE")
 professionEvents:RegisterEvent("TRADE_SKILL_DATA_SOURCE_CHANGED")
 professionEvents:RegisterEvent("SKILL_LINES_CHANGED")
+professionEvents:RegisterEvent("CHAT_MSG_SKILL")
 professionEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
 professionEvents:RegisterEvent("PLAYER_REGEN_DISABLED")
 professionEvents:RegisterEvent("BAG_UPDATE_DELAYED")
@@ -1897,6 +1939,7 @@ professionEvents:SetScript("OnEvent", function(_, event)
         if not window:IsShown() then restoreEnchantingPanel(true) end
     end
     if event == "BAG_UPDATE_DELAYED" then
+        addon.planner.RefreshMaterials()
         if window:IsShown() and mode == "craft" and loadedProfession and not cachedView and not catalogView then
             render()
         end
@@ -1910,7 +1953,7 @@ professionEvents:SetScript("OnEvent", function(_, event)
         end
         return
     end
-    if event == "SKILL_LINES_CHANGED" then
+    if event == "SKILL_LINES_CHANGED" or event == "CHAT_MSG_SKILL" then
         if window:IsShown() then
             refreshProfessionButtons()
             render()
@@ -1941,7 +1984,10 @@ do
         end)
     end
     craftAmount:SetScript("OnTextChanged", refreshPrices)
-    addon.OnAuctionPricesChanged = refreshPrices
+    addon.OnAuctionPricesChanged = function()
+        refreshPrices()
+        addon.planner.RefreshMaterials()
+    end
 end
 search:SetScript("OnTextChanged", function() listStart, selected = 1, nil; render() end)
 search:SetScript("OnEditFocusGained", function() searchHint:Hide() end)

@@ -8,7 +8,11 @@ Den Ordner `TsumikarasGuildCraftbook` nach `World of Warcraft\_forever_\Interfac
 
 Der technische Add-on-Ordner heißt ab Version 1.5.10 `TsumikarasGuildCraftbook`. Schließe WoW vor dem Update und sichere den Ordner `_forever_/WTF`. Kopiere in den dortigen `SavedVariables`-Ordnern jede Datei namens `BerufskompassForever.lua` im selben Verzeichnis nach `TsumikarasGuildCraftbook.lua`, sofern die neue Datei noch nicht vorhanden ist. So übernimmt WoW deine gespeicherten Add-on-Daten. Stelle vor dem Spielstart sicher, dass in `Interface/AddOns` nur die neue Kopie aktiv ist.
 
-## Funktionen in Version 1.6.0
+## Funktionen
+
+- Unter **Planer → Materialliste** kannst du benannte Projekte anlegen und Rezepte in der gewählten Menge hinzufügen. Die Liste bleibt beim Schließen des Handwerksbuchs geöffnet.
+- Projekte und erfasste Bestände sind charakterübergreifend verfügbar. Die Materialsymbole zeigen den zuletzt bekannten Bestand pro Charakter. Taschen werden beim Einloggen erfasst, die Bank beim Öffnen. Bekannte Materialhändler lassen sich über die Symbole auf der Karte anzeigen.
+- Herstellungsanfragen sind in **Eigene Anfragen** und **Gildenanfragen** aufgeteilt. Gelernte Berufe zeigen den aktuellen Skill direkt auf der Berufsschaltfläche.
 
 - Unter **Planer** findest du den Levelplaner mit gespeichertem Skillziel und den Profitplaner. Beide zeigen gespeicherte Auktionspreise. Der Profitplaner schätzt den Gewinn vor Gebühren und die Zukaufkosten für fehlende Materialien.
 - Auktionspreise werden bei geöffnetem Auktionshaus erfasst und bleiben danach im Handwerksbuch verfügbar. Die Schätzung verwendet zuletzt erfasste Angebote.

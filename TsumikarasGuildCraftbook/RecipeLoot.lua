@@ -106,6 +106,153 @@ function addon.GetObservedMerchantNames(spell)
     return names
 end
 
+-- Seed examples observed in Forever. Additional merchants are learned in game.
+-- https://foreverdb.net/npc/8934-christopher-hewen
+-- https://foreverdb.net/item/3371-empty-vial
+-- https://foreverdb.net/item/2678-mild-spices
+-- https://foreverdb.net/vendors?tab=zones
+-- https://foreverdb.net/npc/2393-christoph-jeffcoat
+-- https://foreverdb.net/npc/9179-jazzrik
+-- https://foreverdb.net/npc/5128-bombus-finespindle
+local commonMaterialVendors = {
+    { name = "Christopher Hewen", map = 52, x = 0.523, y = 0.529, faction = "Alliance", items = { 2678, 3371 } },
+    { name = "Vendor-Tron 1000", map = 66, x = 0.603, y = 0.381, items = { 2320, 2678, 3371, 8343 } },
+    { name = "Keena", map = 14, x = 0.740, y = 0.328, faction = "Horde",
+        items = { 2320, 2321, 2678, 2692, 2880, 3371, 3372, 3466, 3713, 3857, 4289, 4291, 4399, 4400, 8343, 8925 } },
+    { name = "Christoph Jeffcoat", map = 25, x = 0.623, y = 0.191, faction = "Horde",
+        items = { 2320, 2321, 2324, 2678, 2692, 2880, 3371, 3372, 3466, 3713, 3857, 4289, 4291, 4399, 4400 } },
+    { name = "Jazzrik", map = 48, x = 0.423, y = 0.526, items = { 2880, 3466, 3857 } },
+    { name = "Bombus Finespindle", map = 87, x = 0.395, y = 0.341, faction = "Alliance", items = { 2320, 8343 } },
+    { name = "Androd Fadran", map = 14, x = 0.451, y = 0.469, faction = "Alliance",
+        items = { 2320, 2321, 4289, 4291, 8343, 14341 } },
+    { name = "Deneb Walker", map = 14, x = 0.270, y = 0.588, faction = "Alliance", items = { 3371, 3372, 8925 } },
+}
+local materialVendorZones = {
+    [14] = "Arathihochland",
+    [25] = "Vorgebirge des Hügellands",
+    [48] = "Ödland",
+    [52] = "Westfall",
+    [66] = "Desolace",
+    [87] = "Eisenschmiede",
+}
+
+function addon.GetMaterialVendors(itemID)
+    local settings = addon.GetAccountSettings()
+    local saved = settings.materialVendors and settings.materialVendors[itemID]
+    local vendors = {}
+    local faction = UnitFactionGroup("player")
+    for _, vendor in ipairs(commonMaterialVendors) do
+        if not vendor.faction or vendor.faction == faction then
+            for _, id in ipairs(vendor.items) do
+                if id == itemID then
+                    vendors[vendor.name] = { map = vendor.map, x = vendor.x, y = vendor.y }
+                    break
+                end
+            end
+        end
+    end
+    for name, entry in pairs(saved or {}) do
+        local known = vendors[name]
+        vendors[name] = { map = known and known.map or entry.map, zone = entry.zone,
+            x = known and known.x, y = known and known.y }
+    end
+    local lines = {}
+    local current = GetZoneText and GetZoneText()
+    if issecretvalue and issecretvalue(current) then current = nil end
+    for name, entry in pairs(vendors) do
+        local map = entry.map and C_Map.GetMapInfo(entry.map)
+        local mapName = map and map.name
+        local fallback = materialVendorZones[entry.map]
+        local zone = fallback and T(fallback) or mapName or (entry.zone ~= "" and entry.zone or nil)
+        lines[#lines + 1] = { name = name, zone = zone, map = entry.map, x = entry.x, y = entry.y,
+            nearby = current ~= nil and (zone == current or mapName == current or entry.zone == current) }
+    end
+    table.sort(lines, function(a, b)
+        if a.nearby ~= b.nearby then return a.nearby end
+        if a.zone ~= b.zone then return (a.zone or "") < (b.zone or "") end
+        return a.name < b.name
+    end)
+    return lines
+end
+
+local function showVendorMap(vendor)
+    if not vendor.map then return end
+    local openMap = OpenWorldMap or C_Map.OpenWorldMap
+    if not openMap then return end
+    openMap(vendor.map)
+    if vendor.x and vendor.y and UiMapPoint and UiMapPoint.CreateFromCoordinates and C_Map.SetUserWaypoint
+        and (not C_Map.CanSetUserWaypointOnMap or C_Map.CanSetUserWaypointOnMap(vendor.map)) then
+        C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(vendor.map, vendor.x, vendor.y))
+    end
+end
+
+function addon.CreateMaterialIcon(row, size, inset)
+    local frame = CreateFrame("Button", nil, row)
+    frame:SetPoint("LEFT", inset, 0)
+    frame:SetSize(size, size)
+    frame:EnableMouse(true)
+    local icon = frame:CreateTexture(nil, "ARTWORK")
+    icon:SetAllPoints()
+    local expanded
+    local function show(self)
+        if not row.itemID then return end
+        expanded = IsShiftKeyDown()
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetItemByID(row.itemID)
+        local vendors = addon.GetMaterialVendors(row.itemID)
+        if #vendors > 0 then
+            GameTooltip:AddLine(T("Händler"), 1, 0.82, 0.32)
+            if expanded and #vendors > 1 then
+                local previousZone
+                for _, vendor in ipairs(vendors) do
+                    local zone = vendor.zone or T("Gebiet unbekannt")
+                    if previousZone ~= zone then
+                        GameTooltip:AddLine(zone, 0.88, 0.78, 0.58, true)
+                        previousZone = zone
+                    end
+                    GameTooltip:AddLine(vendor.name, 1, 1, 1, true)
+                end
+            else
+                local first = vendors[1]
+                GameTooltip:AddLine(first.zone and ("%s · %s"):format(first.name, first.zone) or first.name, 1, 1, 1, true)
+                if #vendors > 1 then
+                    GameTooltip:AddLine(T("+ %d weitere · Umschalt halten"):format(#vendors - 1), 0.72, 0.72, 0.72, true)
+                end
+            end
+            GameTooltip:AddLine(T("Klicken für Händlerkarte"), 0.72, 0.72, 0.72, true)
+        end
+        if addon.planner then addon.planner.AddStockTooltip(GameTooltip, row.itemID) end
+        GameTooltip:Show()
+    end
+    local function hide(self)
+        self:SetScript("OnUpdate", nil)
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end
+    frame:SetScript("OnEnter", function(self)
+        show(self)
+        self:SetScript("OnUpdate", function(owner)
+            if GameTooltip:IsOwned(owner) and expanded ~= IsShiftKeyDown() then show(owner) end
+        end)
+    end)
+    frame:SetScript("OnLeave", hide)
+    frame:SetScript("OnHide", hide)
+    frame:SetScript("OnClick", function(self)
+        if not row.itemID or not MenuUtil or not MenuUtil.CreateContextMenu then return end
+        local vendors = addon.GetMaterialVendors(row.itemID)
+        if #vendors == 0 then return end
+        hide(self)
+        MenuUtil.CreateContextMenu(self, function(_, root)
+            root:CreateTitle(T("Händler auf der Karte"))
+            for _, vendor in ipairs(vendors) do
+                local label = vendor.zone and ("%s · %s"):format(vendor.name, vendor.zone) or vendor.name
+                local entry = root:CreateButton(label, showVendorMap, vendor)
+                entry:SetEnabled(vendor.map ~= nil)
+            end
+        end)
+    end)
+    return icon
+end
+
 local function scanMerchantRecipes()
     if not GetNumMerchantItems or not GetMerchantItemLink then return end
     local guid = UnitGUID("npc")
@@ -114,10 +261,26 @@ local function scanMerchantRecipes()
     if issecretvalue and issecretvalue(name) then return end
     name = cleanSourceName(name)
     if name == "" then return end
+    local settings = addon.GetAccountSettings()
+    settings.materialVendors = settings.materialVendors or {}
+    local map = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local zone = GetZoneText and GetZoneText()
+    if issecretvalue and issecretvalue(map) then map = nil end
+    if issecretvalue and issecretvalue(zone) then zone = nil end
     for slot = 1, GetNumMerchantItems() do
         local link = GetMerchantItemLink(slot)
         if type(link) == "string" and not (issecretvalue and issecretvalue(link)) then
             local itemID = tonumber(link:match("|Hitem:(%d+)"))
+            if itemID and C_Item.GetItemInfoInstant then
+                local _, _, _, _, _, class = C_Item.GetItemInfoInstant(itemID)
+                if class and not (issecretvalue and issecretvalue(class))
+                    and (class == Enum.ItemClass.Tradegoods or class == Enum.ItemClass.Reagent
+                        or class == Enum.ItemClass.Consumable or class == Enum.ItemClass.Miscellaneous) then
+                    local known = settings.materialVendors[itemID] or {}
+                    known[name] = { map = map, zone = zone }
+                    settings.materialVendors[itemID] = known
+                end
+            end
             local recipe = itemID and resolveRecipe(itemID)
             if recipe then
                 recordFind(itemID, recipe)

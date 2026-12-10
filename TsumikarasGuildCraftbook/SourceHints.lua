@@ -6,6 +6,9 @@
 local _, addon = ...
 
 addon.observedRecipeVendors = {
+    -- Vendor availability confirmed by the December 8, 2026 Forever hotfix.
+    [19067] = { "Leonard Porter", "Werg Thickblade" },
+    [23077] = { "Xizzer Fizzbolt" },
     [25704] = { "Gloria Femmel", "Kalsey Sanden" },
     [25954] = { "Gloria Femmel", "Kalsey Sanden" },
     [1213622] = { "Alynsia" },
