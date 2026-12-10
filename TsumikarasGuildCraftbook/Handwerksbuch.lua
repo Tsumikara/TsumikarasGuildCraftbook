@@ -661,7 +661,7 @@ local missingTab = button("Fehlende Rezepte", 158, 169, -132, function() switchM
 local guildTab = button("Gilde", 80, 330, -132, function() switchMode("guild") end)
 button("Cooldowns", 105, 413, -132, addon.cooldowns.ToggleWindow)
 local raid = {
-    names = { "Tiefengrabhügel", "Hyjalgipfel", "Onyxias Hort" },
+    names = { "Tiefengrabhügel", "Hyjalgipfel", "Onyxias Hort", "Alle Raids" },
     selected = 1,
     roles = { "auto", "tank", "healer", "physical", "caster", "all" },
     roleLabels = {
@@ -691,7 +691,7 @@ local raid = {
     },
     general = {
         [171] = {
-            all = { 17553, 17580, 22732, 1231583 }, tank = { 17570, 17635 }, healer = { 17636 },
+            all = { 17553, 17580, 22732, 1231583, 17635 }, tank = { 17570 }, healer = { 17636 },
             physical = { 17571 }, caster = { 17573, 17637 },
         },
         [129] = { all = { 1244436, 470349 } },
@@ -703,7 +703,19 @@ local raid = {
         [164] = { tank = { 16640, 16641, 22757 }, physical = { 16640, 16641, 22757 } },
     },
     ammo = { 19800, 1293849, 1293850 },
-    outputItems = { [1244436] = 13446 },
+    outputItems = {
+        [1244436] = 13446, [17574] = 13457, [17635] = 13510, [17638] = 13513,
+        [1293559] = 274273, [1293560] = 274274, [1293561] = 274275, [1293562] = 274276,
+    },
+    hints = {
+        [17574] = "Feuerschutz für Onyxias Hort.",
+        [17635] = "Zusätzliche Gesundheit in allen Raids.",
+        [17638] = "Widerstände für Onyxias Hort.",
+        [1293559] = "Zusatzbonus im Tiefengrabhügel und auf dem Hyjalgipfel.",
+        [1293560] = "Zusatzbonus im Tiefengrabhügel und auf dem Hyjalgipfel.",
+        [1293561] = "Zusatzbonus im Tiefengrabhügel und auf dem Hyjalgipfel.",
+        [1293562] = "Zusatzbonus im Tiefengrabhügel und auf dem Hyjalgipfel.",
+    },
     hyjal = {
         all = { 1293562 }, tank = { 1293559, 1293561 }, healer = { 1293560 },
         physical = { 1293559, 1293560, 1293561 }, caster = { 1293559, 1293560 },
@@ -712,53 +724,67 @@ local raid = {
 }
 
 function raid.DetectRole()
-    local assigned = UnitGroupRolesAssigned and UnitGroupRolesAssigned("player")
-    if assigned == "HEALER" then return "healer" end
-    if assigned == "TANK" then return "tank" end
     local _, class = UnitClass("player")
     if raid.classRoles[class] then return raid.classRoles[class] end
-    local spec = C_SpecializationInfo and C_SpecializationInfo.GetSpecialization
-        and C_SpecializationInfo.GetSpecialization()
-    local id = spec and C_SpecializationInfo.GetSpecializationInfo and C_SpecializationInfo.GetSpecializationInfo(spec)
-    local role = id and raid.specRoles[id]
-    if role and (assigned ~= "DAMAGER" or role == "caster" or role == "physical") then return role end
 
     local choices = raid.talentRoles[class]
-    local config = choices and C_ClassTalents and C_ClassTalents.GetActiveConfigID and C_ClassTalents.GetActiveConfigID()
-    if not (config and C_Traits and C_Traits.GetConfigInfo and C_Traits.GetGroupDisplayInfoByTreeID
-        and C_Traits.GetGroupCurrencyInfo) then return "all" end
-    local info = C_Traits.GetConfigInfo(config)
-    local tree = info and info.treeIDs and info.treeIDs[1]
-    if not tree then return "all" end
-    local names, groups = {}, {}
-    for _, display in ipairs(C_Traits.GetGroupDisplayInfoByTreeID(tree) or {}) do
-        if choices[display.displayName] then
-            names[display.groupID] = choices[display.displayName]
-            groups[#groups + 1] = display.groupID
-        end
+    local specAPI = C_SpecializationInfo
+    local config
+    -- Forever's primary and secondary talent tabs use combat configs by spec group.
+    if choices and specAPI and specAPI.GetActiveSpecGroup and specAPI.GetCombatConfigIDForSpecGroup then
+        local group = specAPI.GetActiveSpecGroup()
+        if group then config = specAPI.GetCombatConfigIDForSpecGroup(group) end
     end
-    if #groups == 0 then return "all" end
-    local best, highest = "all", 0
-    for _, group in ipairs(C_Traits.GetGroupCurrencyInfo(config, groups) or {}) do
-        local currency = group.currencyInfos and group.currencyInfos[1]
-        local points = currency and currency.spent or 0
-        local candidate = names[group.groupID]
-        if candidate and points > 0 then
-            if points > highest then
-                best, highest = candidate, points
-            elseif points == highest and candidate ~= best then
-                best = "all"
+    if not config and choices and C_ClassTalents and C_ClassTalents.GetActiveConfigID then
+        config = C_ClassTalents.GetActiveConfigID()
+    end
+    if config and C_Traits and C_Traits.GetConfigInfo and C_Traits.GetGroupDisplayInfoByTreeID
+        and C_Traits.GetGroupCurrencyInfo then
+        local info = C_Traits.GetConfigInfo(config)
+        local names, groups, labels = {}, {}, {}
+        for _, tree in ipairs(info and info.treeIDs or {}) do
+            for _, display in ipairs(C_Traits.GetGroupDisplayInfoByTreeID(tree) or {}) do
+                local groupID, name = display.groupID, display.displayName
+                if choices[name] and not names[groupID] then
+                    names[groupID], labels[groupID] = choices[name], name
+                    groups[#groups + 1] = groupID
+                end
             end
         end
+        local best, highest, label = "all", 0
+        if #groups > 0 then
+            for _, group in ipairs(C_Traits.GetGroupCurrencyInfo(config, groups) or {}) do
+                local currency = group.currencyInfos and group.currencyInfos[1]
+                local points = currency and currency.spent or 0
+                local groupID = group.traitNodeGroupID
+                local candidate = names[groupID]
+                if candidate and points > 0 then
+                    if points > highest then
+                        best, highest, label = candidate, points, labels[groupID]
+                    elseif points == highest and candidate ~= best then
+                        best, label = "all", nil
+                    end
+                end
+            end
+        end
+        if highest > 0 then return best, label end
     end
-    if assigned == "DAMAGER" and (best == "healer" or best == "tank") then return "all" end
-    return best
+    local spec = specAPI and specAPI.GetSpecialization and specAPI.GetSpecialization()
+    local id = spec and specAPI.GetSpecializationInfo and specAPI.GetSpecializationInfo(spec)
+    return (id and raid.specRoles[id]) or "all"
+end
+
+function raid.GetRememberedRole()
+    local remembered = addon.GetSettings().raidFallbackRole
+    if remembered and remembered ~= "auto" and remembered ~= "all" and raid.roleLabels[remembered] then
+        return remembered
+    end
 end
 
 function raid.UpdateRecipes()
-    local savedRole = addon.GetSettings().raidRole or "auto"
-    if not raid.roleLabels[savedRole] then savedRole = "auto" end
-    raid.activeRole = savedRole == "auto" and raid.DetectRole() or savedRole
+    local roleChoice = raid.roleChoice or "auto"
+    if roleChoice == "remembered" then roleChoice = raid.GetRememberedRole() or "auto" end
+    raid.activeRole = roleChoice == "auto" and raid.DetectRole() or roleChoice
     raid.recipes = {}
     local function add(profession, lists)
         for role, ids in pairs(lists) do
@@ -768,15 +794,19 @@ function raid.UpdateRecipes()
         end
     end
     for profession, lists in pairs(raid.general) do add(profession, lists) end
-    add(171, raid.selected == 3 and raid.onyxia or raid.hyjal)
+    if raid.selected ~= 3 then add(171, raid.hyjal) end
+    if raid.selected >= 3 then add(171, raid.onyxia) end
     local _, class = UnitClass("player")
-    if class == "HUNTER" or savedRole == "physical" or savedRole == "all" then
+    if class == "HUNTER" or roleChoice == "physical" or roleChoice == "all" then
         for _, id in ipairs(raid.ammo) do raid.recipes[id] = 202 end
     end
-    if learnedProfessions[202] or savedRole == "all" then raid.recipes[12760] = 202 end
+    if learnedProfessions[202] or roleChoice == "all" then raid.recipes[12760] = 202 end
 end
 
-raid.tab = button("Raids", 70, 633, -132, function() switchMode("raid") end)
+raid.tab = button("Raids", 70, 633, -132, function()
+    raid.roleChoice = nil
+    switchMode("raid")
+end)
 raid.menu = CreateFrame("DropdownButton", nil, window, "WowStyle1DropdownTemplate")
 raid.menu:SetPoint("TOPLEFT", 29, -197)
 raid.menu:SetWidth(169)
@@ -795,23 +825,38 @@ raid.roleMenu:SetPoint("TOPLEFT", 203, -197)
 raid.roleMenu:SetWidth(175)
 raid.roleMenu:Hide()
 raid.roleMenu:SetupMenu(function(_, root)
-    for _, option in ipairs(raid.roles) do
-        local label = T(raid.roleLabels[option])
-        if option == "auto" then
-            local detected = addon.GetSettings().raidRole
-            detected = (not detected or detected == "auto") and raid.activeRole or raid.DetectRole()
-            label = T("Auto: %s"):format(T(raid.roleLabels[detected]))
-        end
-        root:CreateRadio(label, function(value) return (addon.GetSettings().raidRole or "auto") == value end,
+    local function addOption(option, label)
+        root:CreateRadio(label, function(value) return (raid.roleChoice or "auto") == value end,
             function(value)
-                addon.GetSettings().raidRole = value
+                raid.roleChoice = value
+                if value ~= "auto" and value ~= "all" and value ~= "remembered" then
+                    addon.GetSettings().raidFallbackRole = value
+                end
                 listStart, selected = 1, nil
                 render()
             end, option)
     end
+    for _, option in ipairs(raid.roles) do
+        local label = option == "auto" and T("Auto: %s"):format(T(raid.roleLabels[raid.DetectRole()]))
+            or T(raid.roleLabels[option])
+        addOption(option, label)
+    end
+    local remembered = raid.GetRememberedRole()
+    if remembered then addOption("remembered", T("Gemerkte Rolle: %s"):format(T(raid.roleLabels[remembered]))) end
+end)
+raid.roleMenu:HookScript("OnEnter", function(self)
+    local detected, talent = raid.DetectRole()
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(T("Raid-Rollenerkennung"))
+    if talent then GameTooltip:AddLine(T("Aktiver Talentbaum: %s"):format(talent), 1, 1, 1, true) end
+    GameTooltip:AddLine(T("Automatisch erkannt: %s"):format(T(raid.roleLabels[detected])), 1, 0.82, 0.32, true)
+    GameTooltip:Show()
+end)
+raid.roleMenu:HookScript("OnLeave", function(self)
+    if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
 end)
 raid.events = CreateFrame("Frame")
-for _, event in ipairs({ "PLAYER_SPECIALIZATION_CHANGED", "TRAIT_CONFIG_UPDATED", "GROUP_ROSTER_UPDATE", "PLAYER_ROLES_ASSIGNED" }) do
+for _, event in ipairs({ "PLAYER_SPECIALIZATION_CHANGED", "TRAIT_CONFIG_UPDATED", "ACTIVE_COMBAT_CONFIG_CHANGED" }) do
     raid.events:RegisterEvent(event)
 end
 raid.events:SetScript("OnEvent", function()
@@ -900,6 +945,8 @@ for index = 1, VISIBLE_ROWS do
         GameTooltip:SetText(entry.name)
         if self.raidCrafters then
             GameTooltip:AddLine(addon.GetProfessionLabel(entry.baseProfession), 1, 1, 1, true)
+            local hint = raid.hints[entry.id]
+            if hint then GameTooltip:AddLine(T(hint), 1, 0.82, 0.32, true) end
             local names = self.raidCrafters
             local summary = #names > 0 and T("Kann in der Gilde herstellen: %s"):format(table.concat(names, ", "))
                 or T("Laut geteiltem Gildenstand ist kein Hersteller bekannt.")
@@ -943,10 +990,12 @@ local function recipeOutput(entry)
         local linkOK, result = pcall(trade.GetRecipeItemLink, entry.id)
         if linkOK and type(result) == "string" and result:match("item:%d+") then link = result end
     end
-    local id = link and tonumber(link:match("item:(%d+)")) or (schema and schema.outputItemID) or entry.outputItemID
+    local linkID = link and tonumber(link:match("item:(%d+)"))
+    local raidOutput = mode == "raid" and raid.outputItems[entry.id]
+    local id = raidOutput or linkID or (schema and schema.outputItemID) or entry.outputItemID
     local icon
     if id and id > 0 then
-        link = link or ("item:%d"):format(id)
+        if linkID ~= id then link = ("item:%d"):format(id) end
         icon = C_Item.GetItemIconByID(id)
         if not icon then itemName(id) end
     end
@@ -959,7 +1008,7 @@ end
 function raid.SortRecipes(entries)
     local levels = {}
     for _, entry in ipairs(entries) do
-        local id = entry.outputItemID or recipeOutput(entry).id
+        local id = raid.outputItems[entry.id] or entry.outputItemID or recipeOutput(entry).id
         if id and id > 0 then
             local _, _, _, _, level = C_Item.GetItemInfo(id)
             levels[entry.id] = level
@@ -1500,10 +1549,7 @@ render = function()
         for id, profession in pairs(raid.recipes) do
             local data = catalog[profession] and catalog[profession][id]
             local entry = active[id] or (data and catalogEntry(profession, addon.GetProfessionLabel(profession), id, data))
-            if entry then
-                entry.outputItemID = entry.outputItemID or raid.outputItems[id]
-                visible[#visible + 1] = entry
-            end
+            if entry then visible[#visible + 1] = entry end
         end
         raidLevels = raid.SortRecipes(visible)
         local members = addon.guild.GetMembers()
@@ -2263,6 +2309,7 @@ guildRecipeSearch:SetScript("OnEscapePressed", function(self) self:ClearFocus() 
 guildRecipeSearch:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 
 window:SetScript("OnShow", function()
+    raid.roleChoice = nil
     window:SetScale(addon.GetWindowPercent() / 100)
     refreshProfessionButtons()
     addon.ApplyAccessibility()
