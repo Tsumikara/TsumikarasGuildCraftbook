@@ -3,6 +3,18 @@ local names = { deDE = "Deutsch", enUS = "English" }
 local order = { "deDE", "enUS" }
 local displayName = "Tsumikara’s Guild Craftbook"
 local callbacks = {}
+local professionNames = {
+    [171] = "Alchemie", [186] = "Bergbau", [202] = "Ingenieurskunst", [165] = "Lederverarbeitung",
+    [164] = "Schmiedekunst", [197] = "Schneiderei", [333] = "Verzauberkunst", [185] = "Kochkunst",
+    [129] = "Erste Hilfe", [356] = "Angeln", [182] = "Kräuterkunde", [393] = "Kürschnerei",
+}
+
+function addon.GetProfessionLabel(id, fallback)
+    local label = professionNames[id]
+    if label then return addon.Translate(label) end
+    return fallback or C_TradeSkillUI.GetTradeSkillDisplayName(id)
+        or addon.Translate("Beruf #%d"):format(id)
+end
 
 function addon.GetAccountSettings()
     if type(BerufskompassForeverAccount) ~= "table" then BerufskompassForeverAccount = {} end

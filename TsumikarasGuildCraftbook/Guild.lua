@@ -286,6 +286,19 @@ function guild.SetSharing(enabled)
             if settings.shareGuild ~= current.guild then settings.skills = {} end
             settings.shareGuild, settings.shareCharacter = current.guild, current.character
             settings.skills = settings.skills or {}
+            local indices = { GetProfessions() }
+            for slot = 1, 7 do
+                local index = indices[slot]
+                if index then
+                    local _, _, rank, cap, _, _, base = GetProfessionInfo(index)
+                    if validSkill(base, rank, cap) and rank > 0 then
+                        local skills = settings.skills[base]
+                        if not skills or #skills == 0 then skills = { { id = base, rank = rank, cap = cap } } end
+                        settings.skills[base] = skills
+                        publish(base, skills)
+                    end
+                end
+            end
         end
         return true
     end
@@ -511,7 +524,7 @@ function guild.GetMembers()
             if not currentProfessions or not primaryProfessions[base] or currentProfessions[base] then
                 local representative
                 for _, tier in ipairs(tiers) do
-                    local title = C_TradeSkillUI.GetTradeSkillDisplayName(tier.id)
+                    local title = addon.GetProfessionLabel(tier.id)
                     skills[#skills + 1] = ("%s %d/%d"):format(title or (T("Beruf #%d")):format(tier.id), tier.rank, tier.cap)
                     if tier.id == base or not representative or (representative.id ~= base
                         and (tier.cap > representative.cap or (tier.cap == representative.cap and tier.rank > representative.rank))) then
@@ -519,7 +532,7 @@ function guild.GetMembers()
                     end
                 end
                 if representative then
-                    local name = C_TradeSkillUI.GetTradeSkillDisplayName(base) or (T("Beruf #%d")):format(base)
+                    local name = addon.GetProfessionLabel(base)
                     overview[#overview + 1] = ("%s %d/%d"):format(name, representative.rank, representative.cap)
                     if memberRecipes and memberRecipes[base] then recipes[base] = memberRecipes[base] end
                 end
@@ -542,10 +555,9 @@ function guild.GetMembers()
     return members, (T("%d Gildencharaktere mit geteilten Handwerksfertigkeiten")):format(#members)
 end
 
-function guild.GetKnownRecipeCrafters(professionID)
+function guild.GetKnownRecipeCrafters(professionID, members)
     local own, known = ownIdentity(), {}
-    local members = guild.GetMembers()
-    for _, member in ipairs(members) do
+    for _, member in ipairs(members or guild.GetMembers()) do
         local snapshot = member.recipes[professionID]
         if member.id ~= own and snapshot and snapshot.updated then
             for _, recipeID in ipairs(snapshot.ids) do

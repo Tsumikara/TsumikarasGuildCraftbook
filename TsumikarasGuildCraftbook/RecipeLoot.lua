@@ -610,6 +610,9 @@ end
 local report, results, resultBody, bankStatus
 local resultRows = {}
 local function createReport()
+    addon.OnLanguageChanged(function()
+        if report:IsShown() then addon.ShowRecipeStock() end
+    end)
     report = CreateFrame("Frame", "BerufskompassForeverRecipeStock", UIParent, "BackdropTemplate")
     report:SetSize(470, 310)
     report:SetPoint("CENTER")

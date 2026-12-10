@@ -10,6 +10,9 @@ Der technische Add-on-Ordner heißt ab Version 1.5.10 `TsumikarasGuildCraftbook`
 
 ## Funktionen
 
+- Im eigenständigen Reiter **Raids** findest du rollenbezogene Verbrauchsgüter für Tiefengrabhügel, Hyjalgipfel und Onyxias Hort. Die Liste zeigt Beruf, benötigte Charakterstufe und bekannte Gildenhersteller.
+- Die Rezeptfreigabe lässt sich direkt im Reiter **Gilde** ein- und ausschalten.
+
 - Unter **Planer → Materialliste** kannst du benannte Projekte anlegen und Rezepte in der gewählten Menge hinzufügen. Die Liste bleibt beim Schließen des Handwerksbuchs geöffnet.
 - Projekte und erfasste Bestände sind charakterübergreifend verfügbar. Die Materialsymbole zeigen den zuletzt bekannten Bestand pro Charakter. Taschen werden beim Einloggen erfasst, die Bank beim Öffnen. Bekannte Materialhändler lassen sich über die Symbole auf der Karte anzeigen.
 - Herstellungsanfragen sind in **Eigene Anfragen** und **Gildenanfragen** aufgeteilt. Gelernte Berufe zeigen den aktuellen Skill direkt auf der Berufsschaltfläche.

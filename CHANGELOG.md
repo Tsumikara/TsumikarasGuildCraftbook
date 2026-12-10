@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.8.0 — Early Access Beta
+
+### Raid preparation
+
+- Added a standalone **Raids** tab for Barrow Deeps, Hyjal Summit, and Onyxia’s Lair. Open it without selecting a profession.
+- Get recommendations for your current role or choose Tank, Healer, Physical DPS, Caster DPS, or All Roles. The manual choice is saved per character.
+- See suggested flasks, healing and mana potions, bandages, buff food, weapon oils, and sharpening or weightstones. The regular Major Healing Potion is listed under First Aid.
+- Hunters see ammunition automatically. Select **Physical DPS** or **All Roles** to browse it on another character.
+- Recipes show their profession and are sorted by the minimum character level of the finished item, highest first.
+- See known guild crafters beside each recipe. Hover over the row for the full list based on shared guild recipe data.
+
+### Guild and interface
+
+- Turn recipe sharing on or off directly in the **Guild** tab.
+- Fixed missing English profession labels and refreshed localized text in the Level Planner and recipe stock window.
+- The movable Materials List now comes to the foreground when opened, clicked, or dragged.
+
 ## 1.7.0 — Early Access Beta
 
 ### Materials List and projects

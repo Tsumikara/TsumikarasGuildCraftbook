@@ -272,13 +272,14 @@ skillRange:SetupMenu(function(_, root)
     if type(defaultTier) == "number" and not seen[defaultTier] then
         ranges[#ranges + 1] = {
             tier = defaultTier,
-            group = trade.GetTradeSkillDisplayName(defaultTier) or T("Skillbereich"),
+            group = addon.GetProfessionLabel(defaultTier),
         }
     end
     table.sort(ranges, function(a, b) return a.group < b.group end)
     local function addRange(entry)
+        local group = addon.GetProfessionLabel(entry.tier or defaultTier, entry.group)
         local caption = entry.skillCap and entry.skillCap > 0
-            and (T("%s · Level 1–%d")):format(entry.group, entry.skillCap) or entry.group
+            and (T("%s · Level 1–%d")):format(group, entry.skillCap) or group
         root:CreateRadio(caption, function(key) return activeSkillTier() == key end, function(key)
             selectedTier, listStart, selected = key, 1, nil
             render()
@@ -299,7 +300,7 @@ local contrast = false
 local activeMember
 local openPlannedRecipe
 local plannerButton = CreateFrame("DropdownButton", nil, window, "WowStyle1DropdownTemplate")
-plannerButton:SetPoint("TOPLEFT", 575, -132)
+plannerButton:SetPoint("TOPLEFT", 521, -132)
 plannerButton:SetWidth(109)
 addon.BindText(plannerButton, "SetDefaultText", "Planer")
 local function showLevelPlanner()
@@ -336,23 +337,19 @@ local function setIcon(control)
     return icon
 end
 local professionOrder = { 171, 186, 202, 165, 164, 197, 333, 185, 129, 356, 182, 393 }
-local professionNames = {
-    [171] = "Alchemie", [186] = "Bergbau", [202] = "Ingenieurskunst", [165] = "Lederverarbeitung",
-    [164] = "Schmiedekunst", [197] = "Schneiderei", [333] = "Verzauberkunst", [185] = "Kochkunst",
-    [129] = "Erste Hilfe", [356] = "Angeln", [182] = "Kräuterkunde", [393] = "Kürschnerei",
-}
 local wrappedProfessionNames = {
     ["Ingenieurskunst"] = "Ingenieurs-\nkunst",
     ["Lederverarbeitung"] = "Leder-\nverarbeitung",
     ["Schmiedekunst"] = "Schmiede-\nkunst",
     ["Verzauberkunst"] = "Verzauber-\nkunst",
     ["Kräuterkunde"] = "Kräuter-\nkunde",
+    ["Leatherworking"] = "Leather-\nworking", ["Blacksmithing"] = "Black-\nsmithing",
 }
 for slot, id in ipairs(professionOrder) do
     local control = button("", 63, 22 + (slot - 1) * 65, -53, function(self)
-        if mode == "guild" or not learnedProfessions[self.professionID] then mode = "craft" end
+        if mode == "guild" or mode == "raid" or not learnedProfessions[self.professionID] then mode = "craft" end
         loadProfession(self.professionID)
-        if mode == "craft" then requestLiveProfession() end
+        if mode == "craft" or mode == "raid" then requestLiveProfession() end
     end)
     control.professionID = id
     control.icon = setIcon(control)
@@ -550,6 +547,26 @@ do
     enchantTarget:HookScript("OnShow", syncAction)
     enchantTarget:HookScript("OnHide", syncAction)
 end
+local guildShare = CreateFrame("CheckButton", nil, window, "UICheckButtonTemplate")
+guildShare:SetPoint("TOPLEFT", 23, -574)
+guildShare:SetSize(22, 22)
+local guildShareLabel = guildShare:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+guildShareLabel:SetPoint("LEFT", guildShare, "RIGHT", 3, 0)
+addon.BindText(guildShareLabel, "SetText", "Rezepte mit der Gilde teilen (kontoweit)")
+guildShare:SetScript("OnClick", function(self)
+    self:SetChecked(addon.guild.SetSharing(self:GetChecked()))
+    addon.guild.Refresh()
+    render()
+end)
+guildShare:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText(T("Teilt gelernte Rezepte, Berufsstufen und beobachtete Rezeptquellen mit der eigenen Gilde."), 1, 1, 1, 1, true)
+    GameTooltip:Show()
+end)
+guildShare:SetScript("OnLeave", function(self)
+    if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+end)
+guildShare:Hide()
 local guildLookup = button("Mitglieder aktualisieren", 162, 416, -546, function() addon.guild.Refresh(); render() end)
 local guildStock = button("Taschen und Bank prüfen", 191, 416, -582, function() addon.ShowRecipeStock() end)
 local guildWishList = button("Gesuchte Rezepte", 180, 613, -582, function() addon.ShowRecipeWishes() end)
@@ -639,11 +656,168 @@ local function switchMode(newMode)
     render()
 end
 
-local craftTab = button("Herstellen", 170, 21, -132, function() switchMode("craft") end)
-local missingTab = button("Fehlende Rezepte", 158, 194, -132, function() switchMode("missing") end)
-local guildTab = button("Gilde", 88, 355, -132, function() switchMode("guild") end)
-button("Cooldowns", 122, 446, -132, addon.cooldowns.ToggleWindow)
-local disenchant = button("Entzaubern", 108, 690, -132)
+local craftTab = button("Herstellen", 145, 21, -132, function() switchMode("craft") end)
+local missingTab = button("Fehlende Rezepte", 158, 169, -132, function() switchMode("missing") end)
+local guildTab = button("Gilde", 80, 330, -132, function() switchMode("guild") end)
+button("Cooldowns", 105, 413, -132, addon.cooldowns.ToggleWindow)
+local raid = {
+    names = { "Tiefengrabhügel", "Hyjalgipfel", "Onyxias Hort" },
+    selected = 1,
+    roles = { "auto", "tank", "healer", "physical", "caster", "all" },
+    roleLabels = {
+        auto = "Automatisch", tank = "Tank", healer = "Heiler", physical = "Physischer Schaden",
+        caster = "Magischer Schaden", all = "Alle Rollen",
+    },
+    classRoles = {
+        HUNTER = "physical", ROGUE = "physical", MAGE = "caster", WARLOCK = "caster",
+    },
+    specRoles = {
+        [62] = "caster", [63] = "caster", [64] = "caster", [65] = "healer", [66] = "tank", [70] = "physical",
+        [71] = "physical", [72] = "physical", [73] = "tank", [102] = "caster", [103] = "physical",
+        [104] = "tank", [105] = "healer", [256] = "healer", [257] = "healer", [258] = "caster",
+        [262] = "caster", [263] = "physical", [264] = "healer",
+    },
+    talentRoles = {
+        DRUID = { Balance = "caster", Gleichgewicht = "caster", ["Feral Combat"] = "physical",
+            Wildheit = "physical", Feral = "physical", Restoration = "healer", Wiederherstellung = "healer" },
+        PALADIN = { Holy = "healer", Heilig = "healer", Protection = "tank", Schutz = "tank",
+            Retribution = "physical", Vergeltung = "physical" },
+        PRIEST = { Discipline = "healer", Disziplin = "healer", Holy = "healer", Heilig = "healer",
+            Shadow = "caster", Schatten = "caster" },
+        SHAMAN = { Elemental = "caster", Elementar = "caster", Enhancement = "physical", ["Verstärkung"] = "physical",
+            Restoration = "healer", Wiederherstellung = "healer" },
+        WARRIOR = { Arms = "physical", Waffen = "physical", Fury = "physical", Furor = "physical",
+            Protection = "tank", Schutz = "tank" },
+    },
+    general = {
+        [171] = {
+            all = { 17553, 17580, 22732, 1231583 }, tank = { 17570, 17635 }, healer = { 17636 },
+            physical = { 17571 }, caster = { 17573, 17637 },
+        },
+        [129] = { all = { 1244436, 470349 } },
+        [185] = {
+            all = { 18240 }, tank = { 25659, 18246 }, healer = { 1249961, 1249962 },
+            physical = { 18244, 18246 }, caster = { 18243, 18247 },
+        },
+        [333] = { healer = { 25130 }, caster = { 25129 } },
+        [164] = { tank = { 16640, 16641, 22757 }, physical = { 16640, 16641, 22757 } },
+    },
+    ammo = { 19800, 1293849, 1293850 },
+    outputItems = { [1244436] = 13446 },
+    hyjal = {
+        all = { 1293562 }, tank = { 1293559, 1293561 }, healer = { 1293560 },
+        physical = { 1293559, 1293560, 1293561 }, caster = { 1293559, 1293560 },
+    },
+    onyxia = { all = { 17574, 17638 } },
+}
+
+function raid.DetectRole()
+    local assigned = UnitGroupRolesAssigned and UnitGroupRolesAssigned("player")
+    if assigned == "HEALER" then return "healer" end
+    if assigned == "TANK" then return "tank" end
+    local _, class = UnitClass("player")
+    if raid.classRoles[class] then return raid.classRoles[class] end
+    local spec = C_SpecializationInfo and C_SpecializationInfo.GetSpecialization
+        and C_SpecializationInfo.GetSpecialization()
+    local id = spec and C_SpecializationInfo.GetSpecializationInfo and C_SpecializationInfo.GetSpecializationInfo(spec)
+    local role = id and raid.specRoles[id]
+    if role and (assigned ~= "DAMAGER" or role == "caster" or role == "physical") then return role end
+
+    local choices = raid.talentRoles[class]
+    local config = choices and C_ClassTalents and C_ClassTalents.GetActiveConfigID and C_ClassTalents.GetActiveConfigID()
+    if not (config and C_Traits and C_Traits.GetConfigInfo and C_Traits.GetGroupDisplayInfoByTreeID
+        and C_Traits.GetGroupCurrencyInfo) then return "all" end
+    local info = C_Traits.GetConfigInfo(config)
+    local tree = info and info.treeIDs and info.treeIDs[1]
+    if not tree then return "all" end
+    local names, groups = {}, {}
+    for _, display in ipairs(C_Traits.GetGroupDisplayInfoByTreeID(tree) or {}) do
+        if choices[display.displayName] then
+            names[display.groupID] = choices[display.displayName]
+            groups[#groups + 1] = display.groupID
+        end
+    end
+    if #groups == 0 then return "all" end
+    local best, highest = "all", 0
+    for _, group in ipairs(C_Traits.GetGroupCurrencyInfo(config, groups) or {}) do
+        local currency = group.currencyInfos and group.currencyInfos[1]
+        local points = currency and currency.spent or 0
+        local candidate = names[group.groupID]
+        if candidate and points > 0 then
+            if points > highest then
+                best, highest = candidate, points
+            elseif points == highest and candidate ~= best then
+                best = "all"
+            end
+        end
+    end
+    if assigned == "DAMAGER" and (best == "healer" or best == "tank") then return "all" end
+    return best
+end
+
+function raid.UpdateRecipes()
+    local savedRole = addon.GetSettings().raidRole or "auto"
+    if not raid.roleLabels[savedRole] then savedRole = "auto" end
+    raid.activeRole = savedRole == "auto" and raid.DetectRole() or savedRole
+    raid.recipes = {}
+    local function add(profession, lists)
+        for role, ids in pairs(lists) do
+            if role == "all" or raid.activeRole == "all" or role == raid.activeRole then
+                for _, id in ipairs(ids) do raid.recipes[id] = profession end
+            end
+        end
+    end
+    for profession, lists in pairs(raid.general) do add(profession, lists) end
+    add(171, raid.selected == 3 and raid.onyxia or raid.hyjal)
+    local _, class = UnitClass("player")
+    if class == "HUNTER" or savedRole == "physical" or savedRole == "all" then
+        for _, id in ipairs(raid.ammo) do raid.recipes[id] = 202 end
+    end
+    if learnedProfessions[202] or savedRole == "all" then raid.recipes[12760] = 202 end
+end
+
+raid.tab = button("Raids", 70, 633, -132, function() switchMode("raid") end)
+raid.menu = CreateFrame("DropdownButton", nil, window, "WowStyle1DropdownTemplate")
+raid.menu:SetPoint("TOPLEFT", 29, -197)
+raid.menu:SetWidth(169)
+raid.menu:Hide()
+raid.menu:SetupMenu(function(_, root)
+    for index, name in ipairs(raid.names) do
+        root:CreateRadio(T(name), function(value) return raid.selected == value end, function(value)
+            raid.selected = value
+            listStart, selected = 1, nil
+            render()
+        end, index)
+    end
+end)
+raid.roleMenu = CreateFrame("DropdownButton", nil, window, "WowStyle1DropdownTemplate")
+raid.roleMenu:SetPoint("TOPLEFT", 203, -197)
+raid.roleMenu:SetWidth(175)
+raid.roleMenu:Hide()
+raid.roleMenu:SetupMenu(function(_, root)
+    for _, option in ipairs(raid.roles) do
+        local label = T(raid.roleLabels[option])
+        if option == "auto" then
+            local detected = addon.GetSettings().raidRole
+            detected = (not detected or detected == "auto") and raid.activeRole or raid.DetectRole()
+            label = T("Auto: %s"):format(T(raid.roleLabels[detected]))
+        end
+        root:CreateRadio(label, function(value) return (addon.GetSettings().raidRole or "auto") == value end,
+            function(value)
+                addon.GetSettings().raidRole = value
+                listStart, selected = 1, nil
+                render()
+            end, option)
+    end
+end)
+raid.events = CreateFrame("Frame")
+for _, event in ipairs({ "PLAYER_SPECIALIZATION_CHANGED", "TRAIT_CONFIG_UPDATED", "GROUP_ROSTER_UPDATE", "PLAYER_ROLES_ASSIGNED" }) do
+    raid.events:RegisterEvent(event)
+end
+raid.events:SetScript("OnEvent", function()
+    if mode == "raid" and window:IsShown() then render() end
+end)
+local disenchant = button("Entzaubern", 92, 706, -132)
 disenchant:Hide()
 do
     -- Keep the protected action independent of the movable add-on window.
@@ -715,16 +889,23 @@ for index = 1, VISIBLE_ROWS do
         if not self.entry then return end
         selected = self.entry.id
         render()
-        if mode == "craft" then requestLiveProfession() end
+        if mode == "craft" or mode == "raid" then requestLiveProfession() end
     end)
     row:EnableMouseWheel(true)
     row:SetScript("OnMouseWheel", scrollRecipes)
     row:SetScript("OnEnter", function(self)
         local entry = self.entry
-        if not entry or not entry.source then return end
+        if not entry or (not entry.source and not self.raidCrafters) then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(entry.name)
-        GameTooltip:AddLine(entry.source, 1, 1, 1, true)
+        if self.raidCrafters then
+            GameTooltip:AddLine(addon.GetProfessionLabel(entry.baseProfession), 1, 1, 1, true)
+            local names = self.raidCrafters
+            local summary = #names > 0 and T("Kann in der Gilde herstellen: %s"):format(table.concat(names, ", "))
+                or T("Laut geteiltem Gildenstand ist kein Hersteller bekannt.")
+            GameTooltip:AddLine(summary, 1, 0.82, 0.32, true)
+        end
+        if entry.source then GameTooltip:AddLine(entry.source, 1, 1, 1, true) end
         GameTooltip:Show()
     end)
     row:SetScript("OnLeave", function(self)
@@ -762,7 +943,7 @@ local function recipeOutput(entry)
         local linkOK, result = pcall(trade.GetRecipeItemLink, entry.id)
         if linkOK and type(result) == "string" and result:match("item:%d+") then link = result end
     end
-    local id = link and tonumber(link:match("item:(%d+)")) or (schema and schema.outputItemID)
+    local id = link and tonumber(link:match("item:(%d+)")) or (schema and schema.outputItemID) or entry.outputItemID
     local icon
     if id and id > 0 then
         link = link or ("item:%d"):format(id)
@@ -773,6 +954,25 @@ local function recipeOutput(entry)
         schema = schema, id = id, link = link,
         icon = icon or entry.icon or C_Spell.GetSpellTexture(entry.id) or 134400,
     }
+end
+
+function raid.SortRecipes(entries)
+    local levels = {}
+    for _, entry in ipairs(entries) do
+        local id = entry.outputItemID or recipeOutput(entry).id
+        if id and id > 0 then
+            local _, _, _, _, level = C_Item.GetItemInfo(id)
+            levels[entry.id] = level
+            if level == nil then itemName(id) end
+        end
+    end
+    table.sort(entries, function(a, b)
+        local left, right = levels[a.id] or -1, levels[b.id] or -1
+        if left ~= right then return left > right end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.id < b.id
+    end)
+    return levels
 end
 
 local function openOrderRecipe(order)
@@ -864,7 +1064,7 @@ local function setExtraDetails(title, text, materials)
     auctionScan:SetShown(not not (hasRows and addon.auctionPrices.CanScan()))
     auctionScan:SetEnabled(not addon.auctionPrices.IsScanning())
     auctionTotal:SetShown(not not hasRows)
-    local amount = mode == "craft" and not catalogView and math.max(1, craftAmount:GetNumber()) or 1
+    local amount = (mode == "craft" or mode == "raid") and not catalogView and math.max(1, craftAmount:GetNumber()) or 1
     local subtotal, priced, incomplete, missing = 0, false, false, false
     local used = {}
     requiredHeader:SetShown(not not hasRows)
@@ -941,7 +1141,7 @@ local function setExtraDetails(title, text, materials)
 end
 
 local function guildProfessionName(id)
-    return trade.GetTradeSkillDisplayName(id) or T(professionNames[id]) or tostring(id)
+    return addon.GetProfessionLabel(id)
 end
 
 local function guildRecipeProfessions(member)
@@ -1004,7 +1204,7 @@ do
         if not self.outputLink then return end
         local link = self.outputLink
         local entry = self.entry
-        local active = mode == "craft" and not cachedView and not catalogView and ownProfessionIsOpen()
+        local active = (mode == "craft" or mode == "raid") and not cachedView and not catalogView and ownProfessionIsOpen()
             and not (trade.IsDataSourceChanging and trade.IsDataSourceChanging()) and trade.GetBaseProfessionInfo()
         if active and active.professionID == loadedProfession
             and Professions and ProfessionsUtil and CreateProfessionsRecipeTransaction and trade.GetRecipeOutputItemData then
@@ -1048,7 +1248,9 @@ local function showDetails(entry, output, guildKnown)
     guildCrafters:SetShown(entry ~= nil and guildKnown ~= nil)
     guildCrafters:SetText(names and T("Kann in der Gilde herstellen: %s"):format(table.concat(names, ", "))
         or T("Laut geteiltem Gildenstand ist kein Hersteller bekannt."))
-    local canCraft = mode == "craft" and not catalogView
+    local raidMissing = mode == "raid" and entry and entry.source ~= nil
+    local otherProfession = mode == "raid" and entry and entry.baseProfession ~= loadedProfession
+    local canCraft = (mode == "craft" or mode == "raid" and not raidMissing and not otherProfession) and not catalogView
     local showCraft = canCraft and entry ~= nil
     local active = showCraft and not cachedView and not (trade.IsDataSourceChanging and trade.IsDataSourceChanging())
         and ownProfessionIsOpen() and trade.GetBaseProfessionInfo()
@@ -1056,15 +1258,16 @@ local function showDetails(entry, output, guildKnown)
     local liveInfo = liveSession and trade.GetRecipeInfo(entry.id)
     local liveCount = liveInfo and liveInfo.learned and availableCount(liveInfo)
     craftAmount.maxCrafts = liveCount
-    local canWish = entry and (mode == "missing" or catalogView and not learnedProfessions[loadedProfession])
+    local canWish = entry and not otherProfession
+        and (mode == "missing" or raidMissing or catalogView and not learnedProfessions[loadedProfession])
         and mode ~= "guild" and IsInGuild() and addon.guild.CanShare()
     recipeWish.recipeID = canWish and entry.id or nil
     recipeWish:SetShown(not not canWish)
-    local canRequest = entry and mode ~= "guild" and loadedProfession and addon.guild.OrderContext()
+    local canRequest = entry and mode ~= "guild" and addon.guild.OrderContext()
     requestCraft.recipeID = canRequest and entry.id or nil
-    requestCraft.profession = canRequest and loadedProfession or nil
+    requestCraft.profession = canRequest and entry.baseProfession or nil
     requestCraft:SetShown(not not canRequest)
-    addMaterials.entry = mode == "craft" and not catalogView and entry or nil
+    addMaterials.entry = canCraft and entry or nil
     addMaterials:SetShown(addMaterials.entry ~= nil)
     if canWish then
         recipeWish:SetText(addon.guild.IsRecipeWanted(entry.id) and T("Vormerkung entfernen") or T("Rezept vormerken"))
@@ -1099,21 +1302,26 @@ local function showDetails(entry, output, guildKnown)
             end
             setExtraDetails(T("Gelernte Rezepte"), describeGuildRecipes(entry))
             materialTitle:Hide()
-        elseif catalogView then
+        elseif otherProfession then
+            summary = addon.GetProfessionLabel(entry.baseProfession)
             text = entry.source or ""
-            summary = entry.group .. "\n" .. (learnedProfessions[loadedProfession] and T("Rezeptkatalog") or T("Nicht gelernt · Rezeptkatalog"))
             local materialDetails, rows = describeMaterials(entry, schema)
             setExtraDetails(T("Materialien pro Herstellung"), materialDetails, rows)
-        elseif mode == "missing" then
+        elseif catalogView then
+            text = entry.source or ""
+            summary = addon.GetProfessionLabel(entry.baseProfession, entry.group) .. "\n" .. (learnedProfessions[loadedProfession] and T("Rezeptkatalog") or T("Nicht gelernt · Rezeptkatalog"))
+            local materialDetails, rows = describeMaterials(entry, schema)
+            setExtraDetails(T("Materialien pro Herstellung"), materialDetails, rows)
+        elseif mode == "missing" or raidMissing then
             text = entry.source
             local materialDetails, rows = describeMaterials(entry, schema)
             setExtraDetails(T("Materialien pro Herstellung"), materialDetails, rows)
         else
             local outputName = outputID and outputID > 0 and itemName(outputID)
-            local baseName = entry.baseName or entry.group
+            local baseName = addon.GetProfessionLabel(entry.baseProfession, entry.baseName or entry.group)
             local skillRequirement = entry.requiredSkill and tostring(entry.requiredSkill) or "—"
             local expansion = entry.group:match("^(.-)%-" .. baseName:gsub("([^%w])", "%%%1") .. "$")
-            local professionLabel = expansion and ("%s (%s)"):format(baseName, expansion) or entry.group
+            local professionLabel = expansion and ("%s (%s)"):format(baseName, expansion) or baseName
             summary = (T("%s\nErfordert: |cffffd100%s%s|r")):format(professionLabel, baseName,
                 entry.requiredSkill and (" (%d)"):format(entry.requiredSkill) or "")
             if outputName then
@@ -1279,13 +1487,40 @@ render = function()
     searchHint:SetShown(query == "" and not search:HasFocus())
     local filtered = {}
     local visible = mode == "craft" and craftable or missing
-    if mode == "guild" then
+    local raidLevels, raidCrafters
+    if mode == "raid" then
+        raid.UpdateRecipes()
+        local active = {}
+        for _, list in ipairs({ craftable, missing }) do
+            for _, entry in ipairs(list) do
+                active[entry.id] = entry
+            end
+        end
+        visible = {}
+        for id, profession in pairs(raid.recipes) do
+            local data = catalog[profession] and catalog[profession][id]
+            local entry = active[id] or (data and catalogEntry(profession, addon.GetProfessionLabel(profession), id, data))
+            if entry then
+                entry.outputItemID = entry.outputItemID or raid.outputItems[id]
+                visible[#visible + 1] = entry
+            end
+        end
+        raidLevels = raid.SortRecipes(visible)
+        local members = addon.guild.GetMembers()
+        raidCrafters = {}
+        for _, entry in ipairs(visible) do
+            local profession = entry.baseProfession
+            if not raidCrafters[profession] then
+                raidCrafters[profession] = addon.guild.GetKnownRecipeCrafters(profession, members)
+            end
+        end
+    elseif mode == "guild" then
         local message
         visible, message = addon.guild.GetMembers()
         guildStatus:SetText(message)
     end
     guildStatus:SetShown(mode == "guild")
-    status:SetShown(mode ~= "guild")
+    status:SetShown(mode ~= "guild" and mode ~= "raid")
     defaultTier = craftable[1] and craftable[1].tier
     local tier = mode == "craft" and activeSkillTier()
     for _, entry in ipairs(visible) do
@@ -1304,8 +1539,8 @@ render = function()
             break
         end
     end
-    local height = mode == "craft" and 40 or ROW_HEIGHT
-    local top = mode == "craft" and 235 or (mode == "guild" and 175 or 209)
+    local height = (mode == "craft" or mode == "raid") and 40 or ROW_HEIGHT
+    local top = (mode == "craft" or mode == "raid") and 235 or (mode == "guild" and 175 or 209)
     local currentOutput
     for index, row in ipairs(rows) do
         local entry = filtered[listStart + index - 1]
@@ -1313,6 +1548,7 @@ render = function()
         row:SetPoint("TOPLEFT", 20, -top - (index - 1) * (height + ROW_GAP))
         row:SetHeight(height)
         row.entry = entry
+        row.raidCrafters = entry and raidCrafters and (raidCrafters[entry.baseProfession][entry.id] or {})
         row:EnableMouse(row.entry ~= nil)
         row:SetShown(entry ~= nil)
         local output = entry and mode ~= "guild" and recipeOutput(entry)
@@ -1332,13 +1568,20 @@ render = function()
         row.source:SetWidth(349 - textX)
         if entry then
             row.name:SetText(entry.name)
-            if mode == "craft" and entry.skill and not contrast then
+            if (mode == "craft" or mode == "raid") and entry.skill and not contrast then
                 row.name:SetTextColor(unpack(entry.skill.color))
             else
                 row.name:SetTextColor(1, 1, 1)
             end
-            row.note:SetText(entry.group)
+            row.note:SetText(entry.baseProfession and addon.GetProfessionLabel(entry.baseProfession, entry.group) or entry.group)
             local sourceLine = entry.source and entry.source:gsub("%s*[\r\n]+%s*", "  ·  ")
+            if mode == "raid" then
+                local names = row.raidCrafters
+                local summary = #names > 0 and T("Gilde: %s"):format(table.concat(names, ", ", 1, math.min(2, #names)))
+                    or T("Gilde: Kein Hersteller bekannt")
+                if #names > 2 then summary = summary .. (" +%d"):format(#names - 2) end
+                sourceLine = addon.GetProfessionLabel(entry.baseProfession) .. " · " .. summary
+            end
             if mode == "guild" then
                 sourceLine = table.concat(entry.overview, "  ·  ")
             end
@@ -1346,8 +1589,11 @@ render = function()
             row.source:SetShown(sourceLine ~= nil)
             row.source:SetText(sourceLine or "")
             local requiredSkill = mode == "craft" and entry.requiredSkill
-            row.name:SetWidth((requiredSkill and 253 or 349) - textX)
-            row.count:SetText(requiredSkill and (T("Skill %d")):format(requiredSkill) or "")
+            local useLevel = raidLevels and raidLevels[entry.id]
+            local requirement = requiredSkill and T("Skill %d"):format(requiredSkill)
+                or useLevel and useLevel > 0 and T("Ab Stufe %d"):format(useLevel)
+            row.name:SetWidth((requirement and 253 or 349) - textX)
+            row.count:SetText(requirement or "")
             row.skill:SetText(contrast and entry.skill and T(entry.skill.text) or "")
             if entry.skill then
                 if contrast then row.skill:SetTextColor(1, 1, 1)
@@ -1361,7 +1607,7 @@ render = function()
         end
     end
     resultText:SetText((T("%d Treffer")):format(recipeCount))
-    local showLists = loadedProfession ~= nil or mode == "guild"
+    local showLists = loadedProfession ~= nil or mode == "guild" or mode == "raid"
     syncingListScroll = true
     listScroll:ClearAllPoints()
     listScroll:SetPoint("TOPLEFT", 382, -top)
@@ -1388,7 +1634,18 @@ render = function()
     if skillRange:IsShown() then skillRange:GenerateMenu() end
     listPanel:SetShown(showLists)
     detailsPanel:SetShown(showLists)
-    resultText:SetShown(showLists)
+    resultText:SetShown(showLists and mode ~= "guild")
+    theme.PaintButton(raid.tab, mode == "raid", contrast)
+    raid.tab:SetEnabled(mode ~= "raid")
+    raid.menu:SetShown(mode == "raid")
+    raid.roleMenu:SetShown(mode == "raid")
+    if mode == "raid" then
+        raid.menu:GenerateMenu()
+        raid.roleMenu:GenerateMenu()
+    end
+    guildShare:SetShown(mode == "guild")
+    guildShare:SetEnabled(addon.guild.CanShare())
+    guildShare:SetChecked(addon.guild.IsSharingEnabled())
     selected = current and current.id or nil
     showDetails(current, currentOutput, guildKnown)
 end
@@ -1564,7 +1821,7 @@ requestLiveProfession = function()
 end
 
 craftSelected = function()
-    if InCombatLockdown() or mode ~= "craft" or not selected or catalogView or not learnedProfessions[loadedProfession] then return end
+    if InCombatLockdown() or (mode ~= "craft" and mode ~= "raid") or not selected or catalogView or not learnedProfessions[loadedProfession] then return end
     local active = ownProfessionIsOpen() and trade.GetBaseProfessionInfo()
     if not active or active.professionID ~= loadedProfession or (trade.IsDataSourceChanging and trade.IsDataSourceChanging()) then return end
     local info = trade.GetRecipeInfo(selected)
@@ -1630,7 +1887,7 @@ local function refresh(profession, ids)
     craftable, missing = {}, {}
     trainerGoals = {}
     local professionID = profession.professionID
-    local group = profession.professionName or professionNames[professionID] or "Beruf"
+    local group = addon.GetProfessionLabel(professionID, profession.professionName)
     local recipes = catalog[professionID] or {}
     local seen, learned = {}, {}
     excludedCatalogIDs = {}
@@ -1719,7 +1976,7 @@ local function refresh(profession, ids)
 end
 
 addon.OnCraftCooldownReady = function()
-    if window:IsShown() and mode == "craft" then render() end
+    if window:IsShown() and (mode == "craft" or mode == "raid") then render() end
 end
 
 local showProfessionCatalog
@@ -1733,7 +1990,7 @@ local function refreshMissingSources()
         entry.source = recipeSource(entry.id, known[entry.id])
         entry.search = lower(table.concat({ entry.name, entry.group, entry.source }, " "))
     end
-    local group = trade.GetTradeSkillDisplayName(loadedProfession) or T(professionNames[loadedProfession])
+    local group = addon.GetProfessionLabel(loadedProfession)
     appendCatalogRecipes(missing, loadedProfession, group, seen, known)
     table.sort(missing, compareCatalogNames)
 end
@@ -1741,13 +1998,13 @@ end
 addon.OnGuildChanged = function()
     addon.RefreshRecipeWishes()
     if not window:IsShown() then return end
-    if mode == "guild" then
+    if mode == "guild" or mode == "raid" then
         render()
     elseif catalogView and loadedProfession then
         showProfessionCatalog(loadedProfession)
     elseif loadedProfession then
         refreshMissingSources()
-        if mode == "missing" then render() end
+        if mode == "missing" or mode == "raid" then render() end
     end
 end
 
@@ -1802,9 +2059,10 @@ local function loadLiveProfession(skillLineID)
 end
 
 showProfessionCatalog = function(skillLineID)
-    loadedProfession, catalogView, mode = skillLineID, true, "craft"
+    loadedProfession, catalogView = skillLineID, true
+    if mode ~= "raid" then mode = "craft" end
     craftable, missing, trainerGoals = {}, {}, {}
-    local group = trade.GetTradeSkillDisplayName(skillLineID) or T(professionNames[skillLineID])
+    local group = addon.GetProfessionLabel(skillLineID)
     appendCatalogRecipes(craftable, skillLineID, group, {}, addon.guild.GetKnownRecipeCrafters(skillLineID))
     table.sort(craftable, compareCatalogNames)
     local message = learnedProfessions[skillLineID] and T("Katalogvorschau · Materialien ansehen") or T("Nicht gelernt · Materialien ansehen")
@@ -1835,7 +2093,7 @@ local function showSnapshot(skillLineID)
     end
     appendCatalogRecipes(missing, skillLineID, snapshot.name, excluded, known)
     table.sort(missing, compareCatalogNames)
-    status:SetText((T("%s  ·  Gespeicherter Stand  ·  %d fehlende Rezepte")):format(snapshot.name, #missing))
+    status:SetText((T("%s  ·  Gespeicherter Stand  ·  %d fehlende Rezepte")):format(addon.GetProfessionLabel(skillLineID, snapshot.name), #missing))
     render()
 end
 
@@ -1903,7 +2161,7 @@ local function refreshProfessionButtons()
         local id = control.professionID
         local learned = learnedProfessions[id]
         local texture = trade.GetTradeSkillTexture and trade.GetTradeSkillTexture(id)
-        control.professionName = learned and learned.name or trade.GetTradeSkillDisplayName(id) or T(professionNames[id])
+        control.professionName = addon.GetProfessionLabel(id, learned and learned.name)
         control.icon:SetTexture(learned and learned.icon or texture or 134400)
         control.icon:SetDesaturated(not learned)
         control.caption:SetText(wrappedProfessionNames[control.professionName] or control.professionName)
@@ -1940,7 +2198,7 @@ professionEvents:SetScript("OnEvent", function(_, event)
     end
     if event == "BAG_UPDATE_DELAYED" then
         addon.planner.RefreshMaterials()
-        if window:IsShown() and mode == "craft" and loadedProfession and not cachedView and not catalogView then
+        if window:IsShown() and (mode == "craft" or mode == "raid") and loadedProfession and not cachedView and not catalogView then
             render()
         end
         return
